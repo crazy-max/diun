@@ -291,6 +291,12 @@ If you encounter this kind of warning, you are probably using the [file provider
 image with an erroneous or empty platform. If the platform is not filled in, it will be deduced automatically from the
 information of your operating system on which Diun is running.
 
+Platform matching follows regclient's compatibility rules. Windows and macOS
+hosts can select compatible Linux images, and an explicit `linux/arm` without a
+variant defaults to ARM v7 compatibility. Set the variant explicitly when
+monitoring a different ARM target. Diun does not restrict Windows images to the
+host's Windows build number.
+
 In the example below, Diun is running (`diun_x.x.x_windows_i386.zip`) on Windows 10 and tries to analyze the
 `crazymax/cloudflared` image with the detected platform (`windows/386)`:
 
@@ -301,7 +307,8 @@ In the example below, Diun is running (`diun_x.x.x_windows_i386.zip`) on Windows
 But this platform is not supported by this image as you can see [on DockerHub](https://hub.docker.com/layers/crazymax/cloudflared/2020.2.1/images/sha256-137eea4e84ec4c6cb5ceb2017b9788dcd7b04f135d756e1f37e3e6673c0dd9d2?context=explore):
 
 !!! warning
-    `Fri, 27 Mar 2020 01:20:03 UTC WRN Cannot get remote manifest error="Cannot create image closer: Error choosing image instance: no image found in manifest list for architecture 386, variant \"\", OS windows" image=docker.io/image=crazymax/cloudflared:2020.2.1 provider=file`
+    The registry check reports `error choosing image instance: platform not found`
+    for `windows/386`.
 
 You have to force the platform for this image if you are not on a supported platform:
 
@@ -317,8 +324,8 @@ You have to force the platform for this image if you are not on a supported plat
 
 ## Too many requests to registry
 
-The error `Cannot create image closer: too many requests to registry` is returned when the HTTP status code returned
-by the registry is 429.
+The error `rate limit exceeded [http 429]` means the registry rejected a
+request because its rate limit was reached.
 
 This can happen on the DockerHub registry because of the [rate-limited anonymous pulls](https://docs.docker.com/docker-hub/download-rate-limit/).
 
