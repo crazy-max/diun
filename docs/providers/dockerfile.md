@@ -24,8 +24,10 @@ watch:
 regopts:
   - name: "docker.io"
     selector: image
-    username: foo
-    password: bar
+    auth:
+      static:
+        username: foo
+        password: bar
 
 providers:
   dockerfile:

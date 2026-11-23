@@ -18,17 +18,23 @@ watch:
 
 regopts:
   - name: "myregistry"
-    username: fii
-    password: bor
+    auth:
+      static:
+        username: fii
+        password: bor
     timeout: 5s
   - name: "docker.io/crazymax"
     selector: image
-    username: fii
-    password: bor
+    auth:
+      static:
+        username: fii
+        password: bor
   - name: "docker.io"
     selector: image
-    username: foo
-    password: bar
+    auth:
+      static:
+        username: foo
+        password: bar
 
 providers:
   file:
@@ -98,8 +104,10 @@ watch:
 regopts:
   - name: "docker.bintray.io"
     selector: image
-    username: foo
-    password: bar
+    auth:
+      static:
+        username: foo
+        password: bar
 
 providers:
   file:
