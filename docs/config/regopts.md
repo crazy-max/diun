@@ -35,6 +35,11 @@ When you configure `auth.static`, each scan must resolve a nonempty username
 and password. An empty or unreadable secret file used by the scan causes the
 registry check to fail.
 
+When no explicit registry credentials are configured, Diun uses Docker
+credential discovery. In Docker's `config.json`, Diun reads `auths` entries and
+uses the per-registry helpers listed in `credHelpers`. The global `credsStore`
+field does not select a default helper for Diun.
+
 ## Configuration
 
 ### `name`
@@ -104,9 +109,6 @@ Environment variables:
 * `DIUN_REGOPTS_<KEY>_AUTH_STATIC_USERNAMEFILE`
 * `DIUN_REGOPTS_<KEY>_AUTH_STATIC_PASSWORD`
 * `DIUN_REGOPTS_<KEY>_AUTH_STATIC_PASSWORDFILE`
-
-When no authentication provider is configured, Diun discovers credentials from
-Docker configuration files and credential helpers.
 
 ### `timeout`
 

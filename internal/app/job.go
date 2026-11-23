@@ -14,7 +14,6 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	podmanmanifest "go.podman.io/image/v5/manifest"
-	"go.podman.io/image/v5/pkg/docker/config"
 )
 
 // jobPlan is built on the discovery goroutine before any analysis writes to the
@@ -125,14 +124,16 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 	if plan.clients == nil {
 		plan.clients = make(map[registry.Options]*registry.Client)
 	}
-	job.Registry = plan.clients[opts]
+	key := opts
+	key.AuthProvider = auth.CacheKey(provider)
+	job.Registry = plan.clients[key]
 	if job.Registry == nil {
 		job.Registry, err = registry.New(opts)
 		if err != nil {
 			sublog.Error().Err(err).Msg("Cannot create registry client")
 			return
 		}
-		plan.clients[opts] = job.Registry
+		plan.clients[key] = job.Registry
 	}
 
 	di.addJob(job, plan)
@@ -186,12 +187,12 @@ func loadAuth(reg *model.RegOpt, domain string, logger zerolog.Logger) (auth.Pro
 	switch reg.Auth {
 	case nil:
 		if reg.Username == "" && reg.UsernameFile == "" {
-			credentials, err := config.GetCredentials(nil, domain)
+			docker, err := auth.NewDocker(domain)
 			if err != nil {
 				logger.Warn().Err(err).Msg("Cannot load Docker credentials, continuing anonymously")
-				return auth.Static{}, nil
+				return auth.Docker{}, nil
 			}
-			return auth.Static(credentials), nil
+			return docker, nil
 		}
 		// TODO: Remove top-level credential support in a future release.
 		opts = auth.StaticOptions{
