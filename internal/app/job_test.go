@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/crazy-max/diun/v4/pkg/registry"
 	"github.com/crazy-max/diun/v4/pkg/registry/auth"
 	"github.com/opencontainers/go-digest"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
 
@@ -698,6 +700,11 @@ func TestSharedAnalysis(t *testing.T) {
 }
 
 func TestSharedAnalysisRegistryOptions(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DOCKER_CONFIG", dir)
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"auths":{"example.com":{"auth":"dXNlcjpwYXNzd29yZA=="}}}`), 0o600))
 	for _, tt := range []struct {
 		name       string
 		change     func(*model.RegOpt, *model.Image)
@@ -717,6 +724,13 @@ func TestSharedAnalysisRegistryOptions(t *testing.T) {
 			name: "nested static credentials match legacy credentials",
 			change: func(r *model.RegOpt, _ *model.Image) {
 				r.Auth = &model.RegistryAuth{Static: &auth.StaticOptions{Username: r.Username, Password: r.Password}}
+				r.Username, r.Password = "", ""
+			},
+			wantGroups: 1,
+		},
+		{
+			name: "Docker discovery matches explicit credentials",
+			change: func(r *model.RegOpt, _ *model.Image) {
 				r.Username, r.Password = "", ""
 			},
 			wantGroups: 1,
@@ -757,6 +771,7 @@ func TestSharedAnalysisRegistryOptions(t *testing.T) {
 			var plan jobPlan
 			di.createJob(model.Job{Provider: "file", Image: image}, &plan)
 			di.createJob(model.Job{Provider: "docker", Image: other}, &plan)
+			require.Len(t, plan.clients, tt.wantGroups)
 			require.Len(t, plan.jobs, tt.wantGroups)
 		})
 	}
@@ -911,19 +926,14 @@ func TestSharedAnalysisDatabaseReadFailure(t *testing.T) {
 	require.Equal(t, model.ImageStatusSkip, entries[1].Status)
 }
 
-func TestLoadAuthFailures(t *testing.T) {
+func TestLoadAuthStaticFailures(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("DOCKER_CONFIG", dir)
-	t.Setenv("XDG_RUNTIME_DIR", dir)
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.json"), []byte("{"), 0o600))
 	missing := filepath.Join(dir, "missing")
 	emptyUsername := filepath.Join(dir, "username")
 	require.NoError(t, os.WriteFile(emptyUsername, nil, 0o600))
 	for _, tc := range []struct {
 		name string
 		reg  model.RegOpt
-		want auth.Provider
 	}{
 		{
 			name: "explicit static failure stops",
@@ -950,16 +960,58 @@ func TestLoadAuthFailures(t *testing.T) {
 				UsernameFile: missing,
 			},
 		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider, err := loadAuth(&tc.reg, "diun-auth-test.invalid", zerolog.Nop())
+			require.Error(t, err)
+			require.Nil(t, provider)
+		})
+	}
+}
+
+func TestLoadAuthDockerDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DOCKER_CONFIG", dir)
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	emptyUsername := filepath.Join(dir, "username")
+	require.NoError(t, os.WriteFile(emptyUsername, nil, 0o600))
+	for _, tc := range []struct {
+		name        string
+		config      string
+		reg         model.RegOpt
+		wantWarning bool
+	}{
 		{
-			name: "Docker discovery failure continues anonymously",
-			want: auth.Static{},
+			name:   "no credentials",
+			config: `{"auths":{}}`,
+		},
+		{
+			name:        "invalid Docker config",
+			config:      "{",
+			wantWarning: true,
+		},
+		{
+			name:        "empty legacy username uses Docker discovery",
+			config:      "{",
+			reg:         model.RegOpt{UsernameFile: emptyUsername},
+			wantWarning: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var plan jobPlan
-			provider, err := plan.loadAuth(&tc.reg, "diun-auth-test.invalid")
-			require.Error(t, err)
-			require.Equal(t, tc.want, provider)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.json"), []byte(tc.config), 0o600))
+			var output bytes.Buffer
+			provider, err := loadAuth(&tc.reg, "diun-auth-test.invalid", zerolog.New(&output))
+			require.NoError(t, err)
+			require.Equal(t, auth.Docker{}, provider)
+			if tc.wantWarning {
+				var event map[string]any
+				require.NoError(t, json.Unmarshal(output.Bytes(), &event))
+				require.Equal(t, "warn", event["level"])
+				require.Contains(t, event["message"], "continuing anonymously")
+			} else {
+				require.Empty(t, output.String())
+			}
 		})
 	}
 }

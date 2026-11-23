@@ -11,6 +11,7 @@ import (
 
 func TestDynamicCredentials(t *testing.T) {
 	p := &testAuthProvider{credentials: auth.Credentials{Username: "identity", Password: "first"}}
+	require.Same(t, p, auth.CacheKey(p))
 	c, err := New(Options{AuthProvider: p})
 	require.NoError(t, err)
 	first, err := c.systemContext(context.Background(), "example.azurecr.io")

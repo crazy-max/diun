@@ -11,9 +11,9 @@ import (
 	"github.com/crazy-max/diun/v4/pkg/registry"
 	"github.com/crazy-max/diun/v4/pkg/registry/auth"
 	"github.com/pkg/errors"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	podmanmanifest "go.podman.io/image/v5/manifest"
-	"go.podman.io/image/v5/pkg/docker/config"
 )
 
 // jobPlan is built on the discovery goroutine before any analysis writes to the
@@ -94,12 +94,10 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 		}
 	}
 
-	authProvider, err := plan.loadAuth(reg, job.RegImage.Domain)
+	authProvider, err := loadAuth(reg, job.RegImage.Domain, sublog)
 	if err != nil {
 		sublog.Warn().Err(err).Str("regopt", reg.Name).Msg("Cannot load registry credentials")
-		if authProvider == nil {
-			return
-		}
+		return
 	}
 
 	opts := registry.Options{
@@ -116,14 +114,16 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 	if plan.clients == nil {
 		plan.clients = make(map[registry.Options]*registry.Client)
 	}
-	job.Registry = plan.clients[opts]
+	key := opts
+	key.AuthProvider = auth.CacheKey(authProvider)
+	job.Registry = plan.clients[key]
 	if job.Registry == nil {
 		job.Registry, err = registry.New(opts)
 		if err != nil {
 			sublog.Error().Err(err).Msg("Cannot create registry client")
 			return
 		}
-		plan.clients[opts] = job.Registry
+		plan.clients[key] = job.Registry
 	}
 
 	di.addJob(job, plan)
@@ -172,9 +172,8 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 	}
 }
 
-// loadAuth returns nil on configured provider setup failures. Docker discovery
-// failures return an anonymous provider alongside the error for warn-and-continue.
-func (plan *jobPlan) loadAuth(reg *model.RegOpt, domain string) (auth.Provider, error) {
+// loadAuth selects credentials for a job. Docker discovery is best effort.
+func loadAuth(reg *model.RegOpt, domain string, logger zerolog.Logger) (auth.Provider, error) {
 	switch reg.Auth {
 	case nil:
 		// TODO: Remove legacy top-level credential support in a future release. Users should migrate to auth.static.
@@ -190,13 +189,12 @@ func (plan *jobPlan) loadAuth(reg *model.RegOpt, domain string) (auth.Provider, 
 		if provider.Username != "" {
 			return provider, nil
 		}
-		credentials, err := config.GetCredentials(nil, domain)
-		provider = auth.Static{
-			Username:      credentials.Username,
-			Password:      credentials.Password,
-			IdentityToken: credentials.IdentityToken,
+		docker, err := auth.NewDocker(domain)
+		if err != nil {
+			logger.Warn().Err(err).Str("regopt", reg.Name).Msg("Cannot discover Docker credentials, continuing anonymously")
+			return auth.Docker{}, nil
 		}
-		return provider, errors.Wrap(err, "error seeking Docker credentials")
+		return docker, nil
 	default:
 		provider, err := auth.NewStatic(*reg.Auth.Static)
 		if err != nil {
