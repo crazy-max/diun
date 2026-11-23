@@ -17,6 +17,7 @@ import (
 	"github.com/crazy-max/diun/v4/internal/model"
 	"github.com/crazy-max/diun/v4/internal/notif"
 	"github.com/crazy-max/diun/v4/pkg/registry"
+	"github.com/crazy-max/diun/v4/pkg/registry/auth"
 	"github.com/opencontainers/go-digest"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
@@ -763,12 +764,15 @@ func TestRegistryCredentials(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			credentials, err := registryCredentials(&tt.reg, "example.com", zerolog.Nop())
+			provider, err := loadAuth(&tt.reg, "example.com", zerolog.Nop())
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
-			} else {
-				require.NoError(t, err)
+				require.Nil(t, provider)
+				return
 			}
+			require.NoError(t, err)
+			credentials, err := provider.Credentials(t.Context(), "example.com")
+			require.NoError(t, err)
 			require.Equal(t, tt.wantUser, credentials.Username)
 			require.Equal(t, tt.wantPassword, credentials.Password)
 		})
@@ -845,6 +849,14 @@ func TestSharedAnalysisRegistryOptions(t *testing.T) {
 			name:       "different password",
 			change:     func(r *model.RegOpt, _ *model.Image) { r.Password = "other" },
 			wantGroups: 2,
+		},
+		{
+			name: "nested static credentials match legacy credentials",
+			change: func(r *model.RegOpt, _ *model.Image) {
+				r.Auth = &model.RegistryAuth{Static: &auth.StaticOptions{Username: r.Username, Password: r.Password}}
+				r.Username, r.Password = "", ""
+			},
+			wantGroups: 1,
 		},
 		{
 			name:       "different TLS policy",

@@ -8,30 +8,32 @@ analysis of an image:
 ```yaml
 regopts:
   - name: "myregistry"
-    username: fii
-    password: bor
+    auth:
+      static:
+        username: fii
+        password: bor
     timeout: 30s
   - name: "docker.io/crazymax/"
     selector: image
-    usernameFile: /run/secrets/username
-    passwordFile: /run/secrets/password
+    auth:
+      static:
+        usernameFile: /run/secrets/username
+        passwordFile: /run/secrets/password
   - name: "docker.io/"
     selector: image
-    username: foo
-    password: bar
+    auth:
+      static:
+        username: foo
+        password: bar
 ```
 
 * `myregistry` will be used as a `name` selector (default) if referenced by its [name](#name).
 * `docker.io/crazymax/` matches first for images in the `crazymax` namespace.
 * `docker.io/` supplies credentials for other Docker Hub images.
 
-When you set `username` or `usernameFile`, Diun uses the configured registry
-credentials. Both the username and password must be nonempty. If either value
-is missing or Diun cannot read a required secret file, the registry check fails.
-
-When both username fields are unset, Diun ignores `password` and `passwordFile`
-during the scan and looks up Docker credentials for the registry. If none are
-available, Diun tries anonymous access.
+When you configure `auth.static`, each scan must resolve a nonempty username
+and password. An empty or unreadable secret file used by the scan causes the
+registry check to fail.
 
 ## Configuration
 
@@ -78,65 +80,33 @@ What kind of selector to use to retrieve registry options. (default `name`)
 !!! abstract "Environment variables"
     * `DIUN_REGOPTS_<KEY>_SELECTOR`
 
-### `username`
+### `auth.static`
 
-Registry username.
+Configure both a username source (`username` or `usernameFile`) and a password
+source (`password` or `passwordFile`). Diun requires both sources at startup.
+Diun validates every configured secret-file path at startup. During each scan,
+`username` takes precedence over `usernameFile`, and `password` takes precedence
+over `passwordFile`. Diun reads the files it needs on each scan, so the next
+scan picks up rotated credentials.
 
-!!! example "Config file"
-    ```yaml
-    regopts:
-      - name: "myregistry"
+```yaml
+regopts:
+  - name: myregistry
+    auth:
+      static:
         username: foo
-        passwordFile: /run/secrets/password
-    ```
+        passwordFile: /run/secrets/registry-password
+```
 
-!!! abstract "Environment variables"
-    * `DIUN_REGOPTS_<KEY>_USERNAME`
+Environment variables:
 
-### `usernameFile`
+* `DIUN_REGOPTS_<KEY>_AUTH_STATIC_USERNAME`
+* `DIUN_REGOPTS_<KEY>_AUTH_STATIC_USERNAMEFILE`
+* `DIUN_REGOPTS_<KEY>_AUTH_STATIC_PASSWORD`
+* `DIUN_REGOPTS_<KEY>_AUTH_STATIC_PASSWORDFILE`
 
-Use content of secret file as registry username if `username` not defined.
-
-!!! example "Config file"
-    ```yaml
-    regopts:
-      - name: "myregistry"
-        usernameFile: /run/secrets/username
-        passwordFile: /run/secrets/password
-    ```
-
-!!! abstract "Environment variables"
-    * `DIUN_REGOPTS_<KEY>_USERNAMEFILE`
-
-### `password`
-
-Registry password.
-
-!!! example "Config file"
-    ```yaml
-    regopts:
-      - name: "myregistry"
-        username: foo
-        password: bar
-    ```
-
-!!! abstract "Environment variables"
-    * `DIUN_REGOPTS_<KEY>_PASSWORD`
-
-### `passwordFile`
-
-Use content of secret file as registry password if `password` not defined.
-
-!!! example "Config file"
-    ```yaml
-    regopts:
-      - name: "myregistry"
-        username: foo
-        passwordFile: /run/secrets/password
-    ```
-
-!!! abstract "Environment variables"
-    * `DIUN_REGOPTS_<KEY>_PASSWORDFILE`
+When no authentication provider is configured, Diun discovers credentials from
+Docker configuration files and credential helpers.
 
 ### `timeout`
 
