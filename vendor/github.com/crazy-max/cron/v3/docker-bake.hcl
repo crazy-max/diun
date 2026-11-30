@@ -1,5 +1,5 @@
 variable "GO_VERSION" {
-  default = "1.19"
+  default = null
 }
 
 target "_common" {
@@ -10,6 +10,21 @@ target "_common" {
 
 group "default" {
   targets = ["test"]
+}
+
+group "validate" {
+  targets = ["lint", "gopls-analyze"]
+}
+
+target "lint" {
+  inherits = ["_common"]
+  target = "lint"
+  output = ["type=cacheonly"]
+}
+
+target "gopls-analyze" {
+  inherits = ["lint"]
+  target = "gopls-analyze"
 }
 
 target "test" {
