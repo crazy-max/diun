@@ -2,8 +2,8 @@ package cron
 
 import (
 	"context"
-	"math"
-	"math/rand"
+	"math/rand/v2"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -25,7 +25,7 @@ type Cron struct {
 	location  *time.Location
 	parser    ScheduleParser
 	nextID    EntryID
-	jobWaiter sync.WaitGroup
+	jobWaiter *sync.WaitGroup
 }
 
 // ScheduleParser is an interface for schedule spec parsers that return a Schedule
@@ -40,7 +40,8 @@ type Job interface {
 
 // Schedule describes a job's duty cycle.
 type Schedule interface {
-	// Next returns the next activation time, later than the given time.
+	// Next returns the next activation time, later than the given time, or the
+	// zero time if there is no next activation.
 	// Next is invoked initially, and then each time the job is run.
 	Next(time.Time) time.Time
 }
@@ -72,9 +73,8 @@ type Entry struct {
 	// e.g. via Entries() can do so.
 	Job Job
 
-	// Add some jitter to the Entry's scheduled time. The actual jitter used
-	// will be randomly chosen within the range [0, Jitter]. The jitter will
-	// always be converted to a positive duration.
+	// Jitter is the exclusive upper bound on the random delay added to each
+	// scheduled time. Zero disables jitter.
 	Jitter time.Duration
 }
 
@@ -100,23 +100,9 @@ func (s byTime) Less(i, j int) bool {
 	return s[i].Next.Before(s[j].Next)
 }
 
-// New returns a new Cron job runner, modified by the given options.
-//
-// Available Settings
-//
-//	Time Zone
-//	  Description: The time zone in which schedules are interpreted
-//	  Default:     time.Local
-//
-//	Parser
-//	  Description: Parser converts cron spec strings into cron.Schedules.
-//	  Default:     Accepts this spec: https://en.wikipedia.org/wiki/Cron
-//
-//	Chain
-//	  Description: Wrap submitted jobs to customize behavior.
-//	  Default:     A chain that recovers panics and logs them to stderr.
-//
-// See "cron.With*" to modify the default behavior.
+// New returns a stopped scheduler. By default it uses [time.Local], the
+// five-field syntax of [ParseStandard], [DefaultLogger], and an empty job
+// wrapper chain. Use [WithChain] with [Recover] to enable panic recovery.
 func New(opts ...Option) *Cron {
 	c := &Cron{
 		entries:   nil,
@@ -150,7 +136,7 @@ func (c *Cron) AddFunc(spec string, cmd func()) (EntryID, error) {
 }
 
 // AddFuncWithJitter adds a func to the Cron to be run on the given schedule
-// with a specified amount of jitter for each invocation.
+// with jitter as described in ScheduleWithJitter.
 // The spec is parsed using the time zone of this Cron instance as the default.
 // An opaque ID is returned that can be used to later remove it.
 func (c *Cron) AddFuncWithJitter(spec string, cmd func(), jitter time.Duration) (EntryID, error) {
@@ -165,7 +151,7 @@ func (c *Cron) AddJob(spec string, cmd Job) (EntryID, error) {
 }
 
 // AddJobWithJitter adds a Job to the Cron to be run on the given schedule with
-// a specified amount of jitter for each invocation.
+// jitter as described in ScheduleWithJitter.
 // The spec is parsed using the time zone of this Cron instance as the default.
 // An opaque ID is returned that can be used to later remove it.
 func (c *Cron) AddJobWithJitter(spec string, cmd Job, jitter time.Duration) (EntryID, error) {
@@ -183,13 +169,17 @@ func (c *Cron) Schedule(schedule Schedule, cmd Job) EntryID {
 }
 
 // ScheduleWithJitter adds a Job to the Cron to be run on the given schedule
-// with a specified amount of jitter for each invocation.
+// with a random delay for each invocation. Zero disables jitter. Otherwise,
+// the delay is sampled from [0, bound), where bound is the absolute value of
+// jitter, capped at the largest representable time.Duration.
+//
+// The scheduler calculates the next activation from the wake time for the
+// delayed run. For example, if jitter delays a 12:01 run until 12:02:15,
+// a once-per-minute schedule next targets 12:03 and applies fresh jitter.
+// The 12:02 run is skipped. For @every schedules, delays can accumulate.
+//
 // The job is wrapped with the configured Chain.
 func (c *Cron) ScheduleWithJitter(schedule Schedule, cmd Job, jitter time.Duration) EntryID {
-	if jitter < 0 {
-		jitter = -jitter
-	}
-
 	c.runningMu.Lock()
 	defer c.runningMu.Unlock()
 	c.nextID++
@@ -198,7 +188,7 @@ func (c *Cron) ScheduleWithJitter(schedule Schedule, cmd Job, jitter time.Durati
 		Schedule:   schedule,
 		WrappedJob: c.chain.Then(cmd),
 		Job:        cmd,
-		Jitter:     jitter,
+		Jitter:     jitter.Abs(),
 	}
 	if !c.running {
 		c.entries = append(c.entries, entry)
@@ -225,7 +215,8 @@ func (c *Cron) Location() *time.Location {
 	return c.location
 }
 
-// Entry returns a snapshot of the given entry, or nil if it couldn't be found.
+// Entry returns a snapshot of the entry with the given ID, or a zero Entry if
+// the ID was not found. Use [Entry.Valid] to check the result.
 func (c *Cron) Entry(id EntryID) Entry {
 	for _, entry := range c.Entries() {
 		if id == entry.ID {
@@ -254,6 +245,7 @@ func (c *Cron) Start() {
 		return
 	}
 	c.running = true
+	c.jobWaiter = new(sync.WaitGroup)
 	go c.run()
 }
 
@@ -265,6 +257,7 @@ func (c *Cron) Run() {
 		return
 	}
 	c.running = true
+	c.jobWaiter = new(sync.WaitGroup)
 	c.runningMu.Unlock()
 	c.run()
 }
@@ -291,7 +284,7 @@ func (c *Cron) run() {
 			// and stop requests.
 			timer = time.NewTimer(100000 * time.Hour)
 		} else {
-			timer = time.NewTimer(c.entries[0].Next.Sub(now))
+			timer = time.NewTimer(time.Until(c.entries[0].Next))
 		}
 
 		for {
@@ -329,7 +322,6 @@ func (c *Cron) run() {
 
 			case id := <-c.remove:
 				timer.Stop()
-				now = c.now()
 				c.removeEntry(id)
 				c.logger.Info("removed", "entry", id)
 			}
@@ -341,11 +333,7 @@ func (c *Cron) run() {
 
 // startJob runs the given job in a new goroutine.
 func (c *Cron) startJob(j Job) {
-	c.jobWaiter.Add(1)
-	go func() {
-		defer c.jobWaiter.Done()
-		j.Run()
-	}()
+	c.jobWaiter.Go(j.Run)
 }
 
 // now returns current time in c location
@@ -354,7 +342,8 @@ func (c *Cron) now() time.Time {
 }
 
 // Stop stops the cron scheduler if it is running; otherwise it does nothing.
-// A context is returned so the caller can wait for running jobs to complete.
+// The returned context is canceled when jobs from the most recent run complete.
+// Restarting the scheduler does not extend that wait.
 func (c *Cron) Stop() context.Context {
 	c.runningMu.Lock()
 	defer c.runningMu.Unlock()
@@ -363,8 +352,13 @@ func (c *Cron) Stop() context.Context {
 		c.running = false
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	waiter := c.jobWaiter
+	if waiter == nil {
+		cancel()
+		return ctx
+	}
 	go func() {
-		c.jobWaiter.Wait()
+		waiter.Wait()
 		cancel()
 	}()
 	return ctx
@@ -380,28 +374,19 @@ func (c *Cron) entrySnapshot() []Entry {
 }
 
 func (c *Cron) removeEntry(id EntryID) {
-	var entries []*Entry
-	for _, e := range c.entries {
-		if e.ID != id {
-			entries = append(entries, e)
-		}
+	c.entries = slices.DeleteFunc(c.entries, func(e *Entry) bool {
+		return e.ID == id
+	})
+	if len(c.entries) == 0 {
+		c.entries = nil
 	}
-	c.entries = entries
 }
 
-// Add a random amount of jitter to the input time using the maximum jitter
-// amount. The calculated jitter is on the closed interval [0, jitterMaximum]
-// where the only exception to this rule is if the jitter duration is the
-// maximum value for an int64 which is on the closed interval [0, Int64Max].
+// calculateJitteredTime returns now plus a delay sampled from [0, jitterMaximum)
+// when jitterMaximum is positive. A zero time means no next run and is preserved.
 func calculateJitteredTime(now time.Time, jitterMaximum time.Duration) time.Time {
-	result := now
-	if jitterMaximum > 0 {
-		val := jitterMaximum.Nanoseconds()
-		if val < math.MinInt64 {
-			val = jitterMaximum.Nanoseconds() + 1
-		}
-		rand.Seed(time.Now().UnixNano())
-		result = result.Add(time.Duration(rand.Int63n(val)))
+	if now.IsZero() || jitterMaximum <= 0 {
+		return now
 	}
-	return result
+	return now.Add(time.Duration(rand.Int64N(jitterMaximum.Nanoseconds()))) //nolint:gosec // Scheduling jitter does not require cryptographic randomness.
 }

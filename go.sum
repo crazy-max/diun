@@ -75,8 +75,8 @@ github.com/containers/libtrust v0.0.0-20230121012942-c1716e8a8d01 h1:Qzk5C6cYgle
 github.com/containers/libtrust v0.0.0-20230121012942-c1716e8a8d01/go.mod h1:9rfv8iPl1ZP7aqh9YA68wnZv2NUDbXdcdPHVz0pFbPY=
 github.com/containers/ocicrypt v1.3.2 h1:MuqHSfiPpGzoAQdgDSX85FgixSgIm9mSDXTLTgugY5E=
 github.com/containers/ocicrypt v1.3.2/go.mod h1:ntBZabYG0rlvstB/1rK/ba2laaU5EHE0pD5ioHoPTq4=
-github.com/crazy-max/cron/v3 v3.1.1 h1:8tsAXjV522daYSaN6/Mb/Nh8X/Ez+nedU0KuPV98rNU=
-github.com/crazy-max/cron/v3 v3.1.1/go.mod h1:yexi3kKoh3GcnmRCppyJKsvYIBWzDVaym0dwNWo+zdg=
+github.com/crazy-max/cron/v3 v3.2.0 h1:4qNN4EK+ETDT7kfzeMWPa7m2YqHE0/GchRhtcET8QfA=
+github.com/crazy-max/cron/v3 v3.2.0/go.mod h1:IgAJmRFxr6x3IN8/8JzINdvGNlj8BqGj0dNnjxKElUI=
 github.com/crazy-max/gohealthchecks v0.6.0 h1:mlYlrYLmwFJJh4Lebw7QXWHo//xgYkw+/XRovDeWYPI=
 github.com/crazy-max/gohealthchecks v0.6.0/go.mod h1:LlA3nnu+LmJLKG868RcQePFcdsZsSZ2Y/3YlcWUSxGc=
 github.com/crazy-max/gonfig v0.10.0 h1:HF0DIuDbRKuMYIooSoNBF4BC/F+tnP9K4+8CdIYOhfU=
