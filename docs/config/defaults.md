@@ -16,6 +16,7 @@ defaults:
     - update
   maxTags: 10
   sortTags: reverse
+  semverTagPattern: ""
   includeTags:
     - latest
   excludeTags:
@@ -43,9 +44,11 @@ before `maxTags` is applied. Manifest checks consume
 [registry quota](../faq.md#docker-hub-rate-limits).
 
 Semver modes require a full version (`1.5.0` or `v1.5.0`) and select strictly
-newer tags. Docker variant suffixes such as `-alpine` are interpreted as
-prereleases; use `semver+prereleases` and tag filters for these images. An invalid
-or missing version logs an error and skips repository tags.
+newer tags. `semverTagPattern` can be used to extract the version from a tag,
+for example acme-v1.2.3 may be extracted with ^acme-v(\d+\.\d+\.\d+)$. Docker
+variant suffixes such as `-alpine` are interpreted as prereleases; use `semver+prereleases`
+and tag filters for these images. An invalid or missing version logs an error and
+skips repository tags.
 
 Per-image watch modes override defaults.
 
@@ -109,6 +112,24 @@ Maximum number of tags to watch. `0` means all of them. (default `0`)
 
 !!! abstract "Environment variables"
     * `DIUN_DEFAULTS_SORTTAGS=reverse`
+
+### `semverTagPattern`
+
+Regular expression used to extract the semantic version from the configured tag
+and tags returned by the registry. It must contain exactly one capture group,
+and the captured value must be a full semantic version with an optional leading
+`v`. If empty (the default) the entire tag must itself be a valid full semantic
+version. Prefixes such as `acme-v` are not removed automatically. Only
+applies to `semver` and `semver+prereleases` watch modes.
+
+!!! example "Config file"
+    ```yaml
+    defaults:
+      semverTagPattern: ^acme-v(\d+\.\d+\.\d+)$
+    ```
+
+!!! abstract "Environment variables"
+    * `DIUN_DEFAULTS_SEMVERTAGPATTERN=^acme-v(\d+\.\d+\.\d+)$`
 
 ### `includeTags`
 

@@ -595,6 +595,35 @@ func TestValidateImage(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
+			name:  "Set semver_tag_pattern",
+			image: "myimg",
+			labels: map[string]string{
+				"diun.semver_tag_pattern": `^alpine-v(\d+\.\d+\.\d+)$`,
+			},
+			watchByDef: true,
+			expectedImage: model.Image{
+				Name:             "myimg",
+				WatchMode:        registry.WatchModeTag,
+				SemverTagPattern: `^alpine-v(\d+\.\d+\.\d+)$`,
+			},
+			expectedErr: nil,
+		},
+		{
+			name:       "Default semver_tag_pattern",
+			image:      "myimg",
+			labels:     map[string]string{},
+			watchByDef: true,
+			defaults: &model.Defaults{
+				SemverTagPattern: `^alpine-v(\d+\.\d+\.\d+)$`,
+			},
+			expectedImage: model.Image{
+				Name:             "myimg",
+				WatchMode:        registry.WatchModeTag,
+				SemverTagPattern: `^alpine-v(\d+\.\d+\.\d+)$`,
+			},
+			expectedErr: nil,
+		},
+		{
 			name:  "Set empty include_tags",
 			image: "myimg",
 			labels: map[string]string{

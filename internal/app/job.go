@@ -147,12 +147,13 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 	}
 
 	tags, err := plan.selectTags(job, registry.TagsOptions{
-		WatchMode: job.Image.WatchMode,
-		Image:     job.RegImage,
-		Max:       job.Image.MaxTags,
-		Sort:      job.Image.SortTags,
-		Include:   job.Image.IncludeTags,
-		Exclude:   job.Image.ExcludeTags,
+		WatchMode:        job.Image.WatchMode,
+		Image:            job.RegImage,
+		Max:              job.Image.MaxTags,
+		Sort:             job.Image.SortTags,
+		SemverTagPattern: job.Image.SemverTagPattern,
+		Include:          job.Image.IncludeTags,
+		Exclude:          job.Image.ExcludeTags,
 	})
 	if err != nil {
 		sublog.Error().Err(err).Msg("Cannot list tags from registry")
