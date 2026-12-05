@@ -65,6 +65,7 @@ func validateImage(image string, metadata, labels map[string]string, watchByDef 
 		img.NotifyOn = defaults.NotifyOn
 		img.MaxTags = defaults.MaxTags
 		img.SortTags = defaults.SortTags
+		img.SemverTagPattern = defaults.SemverTagPattern
 		img.IncludeTags = defaults.IncludeTags
 		img.ExcludeTags = defaults.ExcludeTags
 		img.AssumeImmutableTags = defaults.AssumeImmutableTags
@@ -129,6 +130,8 @@ func validateImage(image string, metadata, labels map[string]string, watchByDef 
 			if img.MaxTags, err = strconv.Atoi(value); err != nil {
 				return img, errors.Wrapf(err, "cannot parse %q value of label %s", value, key)
 			}
+		case key == "diun.semver_tag_pattern":
+			img.SemverTagPattern = value
 		case key == "diun.include_tags":
 			img.IncludeTags = strings.Split(value, ";")
 		case key == "diun.exclude_tags":
