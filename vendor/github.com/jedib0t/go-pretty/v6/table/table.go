@@ -237,6 +237,7 @@ func (t *Table) Pager(opts ...PagerOption) Pager {
 	t.Style().Box.PageSeparator = tempPageSep
 	// render
 	t.pager.pages = strings.Split(t.Render(), tempPageSep)
+	t.pager.index = 0
 
 	return &t.pager
 }
@@ -262,7 +263,7 @@ func (t *Table) ResetRows() {
 // output) when rendered as a table. Rows that are longer than this limit will
 // be "snipped" to the length. Length has to be a positive value to take effect.
 //
-// Deprecated: in favor if Style().Size.WidthMax
+// Deprecated: in favor of Style().Size.WidthMax
 func (t *Table) SetAllowedRowLength(length int) {
 	t.allowedRowLength = length
 }
@@ -824,9 +825,13 @@ func (t *Table) estimatedRenderLength() int {
 func (t *Table) render(out *strings.Builder) string {
 	outStr := out.String()
 	if t.suppressTrailingSpaces {
+		isTrailingSpace := unicode.IsSpace
+		if t.renderMode == renderModeTSV {
+			isTrailingSpace = tsvIsTrailingSpace
+		}
 		var trimmed []string
 		for _, line := range strings.Split(outStr, "\n") {
-			trimmed = append(trimmed, strings.TrimRightFunc(line, unicode.IsSpace))
+			trimmed = append(trimmed, strings.TrimRightFunc(line, isTrailingSpace))
 		}
 		outStr = strings.Join(trimmed, "\n")
 	}

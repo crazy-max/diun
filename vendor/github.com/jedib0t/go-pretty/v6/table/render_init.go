@@ -64,6 +64,10 @@ func (t *Table) extractMaxColumnLengths(rows []rowStr, hint renderHint) {
 func (t *Table) extractMaxColumnLengthsFromRow(row rowStr, mci mergedColumnIndices) {
 	for colIdx := 0; colIdx < len(row); colIdx++ {
 		colStr := row[colIdx]
+		if t.renderMode == renderModeMarkdown {
+			// measure the content as it gets rendered, escaped and on one line
+			colStr = markdownEscape(colStr)
+		}
 		maxColWidth := t.getColumnWidthMax(colIdx)
 		if maxColWidth > 0 && strings.Contains(colStr, "\n") {
 			// the enforcer may join the lines of the text while wrapping it,
@@ -526,16 +530,16 @@ func (t *Table) initForRenderSortRows() {
 func (t *Table) initForRenderSuppressColumns() {
 	shouldSuppressColumn := func(colIdx int) bool {
 		for _, row := range t.rows {
-			if colIdx < len(row) && row[colIdx] != "" {
+			if colIdx < len(row) {
 				// Columns may contain non-printable characters. For example
 				// the text.Direction modifiers. These should not be considered
-				// when deciding to suppress a column.
+				// when deciding to suppress a column; nor should they stop the
+				// search for content in the rows that follow.
 				for _, r := range row[colIdx] {
 					if unicode.IsPrint(r) {
 						return false
 					}
 				}
-				return true
 			}
 		}
 		return true
