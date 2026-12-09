@@ -1,25 +1,5 @@
 ## more info https://github.com/crazy-max/ghaction-github-labeler
 -
-  name: "bot"
-  color: "69cde9"
-  description: ""
--
-  name: "good first issue"
-  color: "7057ff"
-  description: ""
--
-  name: "help wanted"
-  color: "4caf50"
-  description: ""
--
-  name: "area/ci"
-  color: "ed9ca9"
-  description: ""
--
-  name: "area/dockerfile"
-  color: "03a9f4"
-  description: ""
--
   name: "area/notif"
   color: "ce6cf8"
   description: ""
@@ -110,56 +90,4 @@
 -
   name: "area/provider/swarm"
   color: "eeb914"
-  description: ""
--
-  name: "kind/bug"
-  color: "b60205"
-  description: ""
--
-  name: "kind/dependencies"
-  color: "0366d6"
-  description: ""
--
-  name: "kind/docs"
-  color: "c5def5"
-  description: ""
--
-  name: "kind/duplicate"
-  color: "cccccc"
-  description: ""
--
-  name: "kind/enhancement"
-  color: "0054ca"
-  description: ""
--
-  name: "kind/invalid"
-  color: "e6e6e6"
-  description: ""
--
-  name: "kind/upstream"
-  color: "fbca04"
-  description: ""
--
-  name: "kind/wontfix"
-  color: "ffffff"
-  description: ""
--
-  name: "status/automerge"
-  color: "8f4fbc"
-  description: ""
--
-  name: "status/needs-investigation"
-  color: "e6625b"
-  description: ""
--
-  name: "status/needs-more-info"
-  color: "795548"
-  description: ""
--
-  name: "status/stale"
-  color: "237da0"
-  description: ""
--
-  name: "status/triage"
-  color: "dde4b7"
   description: ""
