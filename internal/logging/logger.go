@@ -73,7 +73,7 @@ type LogrusFormatter struct{}
 // Format renders a single log entry from logrus entry to zerolog
 func (f *LogrusFormatter) Format(entry *logrus.Entry) ([]byte, error) {
 	fields := map[string]any(entry.Data)
-	message := fmt.Sprintf("[containers/image] %s", entry.Message)
+	message := fmt.Sprintf("[logrus] %s", entry.Message)
 	switch entry.Level {
 	case logrus.ErrorLevel:
 		log.Error().Fields(fields).Msg(message)

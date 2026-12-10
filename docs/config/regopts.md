@@ -29,6 +29,15 @@ this registry options will be selected if not referenced as a `regopt` name.
 
 ## Configuration
 
+When no username is configured, Diun looks for credentials in Docker's
+`config.json` (including `DOCKER_CONFIG`), the legacy `~/.dockercfg`, and
+containers `auth.json` files, in that order. Registry-specific credential
+helpers and Docker credential stores are supported. Explicit registry options take
+precedence over discovered credentials.
+
+Certificate directories under `~/.config/containers/certs.d`,
+`/etc/containers/certs.d`, and `/etc/docker/certs.d` are supported.
+
 ### `name`
 
 Unique name for registry options. This name can be used through `diun.regopt`
@@ -143,7 +152,13 @@ Timeout is the maximum amount of time for the TCP connection to establish. (defa
 
 ### `insecureTLS`
 
-Allow contacting docker registry over HTTP, or HTTPS with failed TLS verification. (default `false`)
+Allow contacting a Docker registry over HTTP, or HTTPS with failed TLS
+verification. (default `false`)
+
+Diun tries HTTPS first and falls back to HTTP only when the registry responds
+with plain HTTP to the TLS connection. Connection failures and failed TLS
+handshakes do not enable HTTP fallback. Include the port in the image reference
+when using a registry on a non-default port.
 
 !!! example "Config file"
     ```yaml

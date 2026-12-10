@@ -1,11 +1,100 @@
 package registry
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/regclient/regclient/types/errs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestTagsPagination(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		link       func(string, string) string
+		wantError  bool
+		wantTarget bool
+	}{
+		{
+			name: "same origin",
+			link: func(origin, _ string) string { return "<" + origin + `/v2/acme/diun/tags/list?page=2>; rel="next"` },
+		},
+		{
+			name: "relative",
+			link: func(_, _ string) string { return `<?page=2>; rel="next"` },
+		},
+		{
+			name:       "cross origin HTTPS",
+			link:       func(_, target string) string { return "<" + target + `/private>; rel="next"` },
+			wantTarget: true,
+		},
+		{
+			name: "scheme relative cross origin",
+			link: func(_, target string) string {
+				return "<" + strings.TrimPrefix(target, "https:") + `/private>; rel="next"`
+			},
+			wantTarget: true,
+		},
+		{
+			name: "plaintext downgrade",
+			link: func(origin, _ string) string {
+				return "<" + strings.Replace(origin, "https:", "http:", 1) + `/v2/acme/diun/tags/list?page=2>; rel="next"`
+			},
+			wantError: true,
+		},
+		{
+			name: "second link cross origin",
+			link: func(_, target string) string {
+				return `<?page=2>; rel="prev"; title="one,two", <` + strings.Replace(target, "https:", "http:", 1) + `/private>; rel="next"`
+			},
+			wantError: true,
+		},
+		{
+			name: "unbracketed downgrade link",
+			link: func(_, target string) string {
+				return strings.Replace(target, "https:", "http:", 1) + `/private; rel="next"`
+			},
+			wantError: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var requests atomic.Int32
+			target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"name":"acme/diun","tags":["second"]}`))
+			}))
+			t.Cleanup(target.Close)
+			r := newTestRegistry(t, "acme/diun")
+			r.addTagsPage("", []string{"first"}, tt.link(r.server.URL, target.URL))
+			r.addTagsPage("2", []string{"second"}, "")
+			image, err := ParseImage(ParseImageOptions{Name: r.imageName("latest")})
+			require.NoError(t, err)
+			client := newTestRegistryClient(t, Options{Timeout: time.Second})
+			tags, err := client.ListTags(image)
+			if tt.wantError {
+				require.ErrorIs(t, err, errs.ErrHTTPRedirectRefused)
+				require.Nil(t, tags)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, []string{"first", "second"}, tags)
+			}
+			if tt.wantTarget {
+				assert.Equal(t, int32(1), requests.Load())
+			} else {
+				assert.Zero(t, requests.Load())
+			}
+			if !tt.wantError {
+				assert.Equal(t, 1, r.requestCount(http.MethodGet, "/v2/acme/diun/tags/list"))
+			}
+		})
+	}
+}
 
 func TestTagsSelectPreservesSharedInput(t *testing.T) {
 	tags := []string{"1.0.0", "3.0.0", "2.0.0"}
