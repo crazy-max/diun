@@ -183,6 +183,7 @@ The configuration file(s) defines a slice of images to analyze with the followin
 | `notify_on`             | `new;update`   | Semicolon separated list of status to be notified: `new`, `update`, `unchange`                                                                             |
 | `sort_tags`             | `reverse`      | [Sort tags method](../faq.md#tags-sorting-when-using-watch_mode) when watching repository tags. One of `default`, `reverse`, `semver`, `lexicographical`   |
 | `max_tags`              | `0`            | Maximum number of tags to watch when watching repository tags. `0` means all of them                                                                       |
+| `semver_tag_pattern`    |                | Regex with exactly one capture group used to extract the version from tags in semver watch modes. Replaces `defaults.semverTagPattern` for this image.     |
 | `include_tags`          |                | List of regular expressions to include tags. If set, replaces `defaults.includeTags` for this image. Can be useful when watching repository tags           |
 | `exclude_tags`          |                | List of regular expressions to exclude tags. If set, merges with `defaults.excludeTags` for this image. Can be useful when watching repository tags        |
 | `assume_immutable_tags` | `false`        | [Assume tags are immutable](../config/defaults.md#assumeimmutabletags) after their first successful scan.                                                  |
