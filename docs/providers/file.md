@@ -18,17 +18,23 @@ watch:
 
 regopts:
   - name: "myregistry"
-    username: fii
-    password: bor
+    auth:
+      static:
+        username: fii
+        password: bor
     timeout: 5s
-  - name: "docker.io/crazymax"
+  - name: "docker.io/crazymax/"
     selector: image
-    username: fii
-    password: bor
-  - name: "docker.io"
+    auth:
+      static:
+        username: fii
+        password: bor
+  - name: "docker.io/"
     selector: image
-    username: foo
-    password: bar
+    auth:
+      static:
+        username: foo
+        password: bar
 
 providers:
   file:
@@ -39,7 +45,7 @@ providers:
 ### /path/to/config.yml
 
 # Watch latest tag of crazymax/nextcloud image on docker.io (DockerHub)
-# with registry options named 'docker.io/crazymax' (image selector).
+# with registry options named 'docker.io/crazymax/' (image selector).
 - name: docker.io/crazymax/nextcloud:latest
 
 # Watch 4.0.0 tag of jfrog/artifactory-oss image on frog-docker-reg2.bintray.io (Bintray)
@@ -54,7 +60,7 @@ providers:
     foo: bar
 
 # Watch crazymax/swarm-cronjob image and assume docker.io registry and latest tag
-# with registry options named 'docker.io/crazymax' (image selector).
+# with registry options named 'docker.io/crazymax/' (image selector).
 # Only include tags matching regexp ^1\.2\..* and only be notified on new tag.
 - name: crazymax/swarm-cronjob
   watch_mode: all
@@ -64,7 +70,7 @@ providers:
     - ^1\.2\..*
 
 # Watch portainer/portainer image on docker.io (DockerHub) and assume latest tag
-# with registry options named 'docker.io' (image selector).
+# with registry options named 'docker.io/' (image selector).
 # Only watch latest 10 tags and include tags matching regexp ^\d+\.\d+\..*
 - name: docker.io/portainer/portainer
   watch_mode: all
@@ -73,7 +79,7 @@ providers:
     - ^\d+\.\d+\..*
 
 # Watch alpine image (library) and assume docker.io registry and latest tag
-# with registry options named 'docker.io' (image selector).
+# with registry options named 'docker.io/' (image selector).
 # Force linux/arm64/v8 platform for this image
 - name: alpine
   watch_mode: all
@@ -96,10 +102,12 @@ watch:
   schedule: "0 */6 * * *"
 
 regopts:
-  - name: "docker.bintray.io"
+  - name: "docker.bintray.io/"
     selector: image
-    username: foo
-    password: bar
+    auth:
+      static:
+        username: foo
+        password: bar
 
 providers:
   file:

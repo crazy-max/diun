@@ -326,10 +326,12 @@ To solve this you must first be authenticated against the registry through the [
 
 ```yaml
 regopts:
-  - name: "docker.io"
+  - name: "docker.io/"
     selector: image
-    username: foo
-    password: bar
+    auth:
+      static:
+        username: foo
+        password: bar
 ```
 
 If this is not enough, tweak the [`schedule` setting](config/watch.md#schedule) with something
@@ -352,10 +354,12 @@ registry through the [`regopts` settings](config/regopts.md):
 
 ```yaml
 regopts:
-  - name: "docker.io"
+  - name: "docker.io/"
     selector: image
-    username: foo
-    password: bar
+    auth:
+      static:
+        username: foo
+        password: bar
 ```
 
 Or you can tweak the [`schedule` setting](config/watch.md#schedule) with something like `0 */6 * * *` (every 6 hours).

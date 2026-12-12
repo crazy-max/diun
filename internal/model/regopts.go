@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/crazy-max/diun/v4/pkg/registry"
+	"github.com/crazy-max/diun/v4/pkg/registry/auth"
 	"github.com/pkg/errors"
 )
 
@@ -13,14 +14,21 @@ type RegOpts []RegOpt
 
 // RegOpt holds registry options configuration
 type RegOpt struct {
-	Name         string         `yaml:"name,omitempty" json:"name,omitempty" validate:"required"`
-	Selector     RegOptSelector `yaml:"selector,omitempty" json:"selector,omitempty" validate:"required,oneof=name image"`
-	Username     string         `yaml:"username,omitempty" json:"username,omitempty" validate:"omitempty"`
-	UsernameFile string         `yaml:"usernameFile,omitempty" json:"usernameFile,omitempty" validate:"omitempty,file"`
-	Password     string         `yaml:"password,omitempty" json:"password,omitempty" validate:"omitempty"`
-	PasswordFile string         `yaml:"passwordFile,omitempty" json:"passwordFile,omitempty" validate:"omitempty,file"`
-	InsecureTLS  *bool          `yaml:"insecureTLS,omitempty" json:"insecureTLS,omitempty" validate:"required"`
-	Timeout      *time.Duration `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	Auth        *RegistryAuth  `yaml:"auth,omitempty" json:"auth,omitempty" validate:"omitempty,excluded_with=Username UsernameFile Password PasswordFile"`
+	Name        string         `yaml:"name,omitempty" json:"name,omitempty" validate:"required"`
+	Selector    RegOptSelector `yaml:"selector,omitempty" json:"selector,omitempty" validate:"required,oneof=name image"`
+	InsecureTLS *bool          `yaml:"insecureTLS,omitempty" json:"insecureTLS,omitempty" validate:"required"`
+	Timeout     *time.Duration `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+
+	Username     string `yaml:"username,omitempty" json:"username,omitempty" validate:"omitempty"` // Deprecated: use Auth.Static.Username instead.
+	UsernameFile string `yaml:"usernameFile,omitempty" json:"usernameFile,omitempty"`              // Deprecated: use Auth.Static.UsernameFile instead.
+	Password     string `yaml:"password,omitempty" json:"password,omitempty" validate:"omitempty"` // Deprecated: use Auth.Static.Password instead.
+	PasswordFile string `yaml:"passwordFile,omitempty" json:"passwordFile,omitempty"`              // Deprecated: use Auth.Static.PasswordFile instead.
+}
+
+// RegistryAuth selects an explicit registry credential provider.
+type RegistryAuth struct {
+	Static *auth.StaticOptions `yaml:"static,omitempty" json:"static,omitempty" validate:"required"`
 }
 
 // RegOpt selector constants

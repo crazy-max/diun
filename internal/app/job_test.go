@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,7 +18,9 @@ import (
 	"github.com/crazy-max/diun/v4/internal/model"
 	"github.com/crazy-max/diun/v4/internal/notif"
 	"github.com/crazy-max/diun/v4/pkg/registry"
+	"github.com/crazy-max/diun/v4/pkg/registry/auth"
 	"github.com/opencontainers/go-digest"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
 
@@ -696,6 +700,11 @@ func TestSharedAnalysis(t *testing.T) {
 }
 
 func TestSharedAnalysisRegistryOptions(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DOCKER_CONFIG", dir)
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"auths":{"example.com":{"auth":"dXNlcjpwYXNzd29yZA=="}}}`), 0o600))
 	for _, tt := range []struct {
 		name       string
 		change     func(*model.RegOpt, *model.Image)
@@ -710,6 +719,21 @@ func TestSharedAnalysisRegistryOptions(t *testing.T) {
 			name:       "different password",
 			change:     func(r *model.RegOpt, _ *model.Image) { r.Password = "other" },
 			wantGroups: 2,
+		},
+		{
+			name: "nested static credentials match legacy credentials",
+			change: func(r *model.RegOpt, _ *model.Image) {
+				r.Auth = &model.RegistryAuth{Static: &auth.StaticOptions{Username: r.Username, Password: r.Password}}
+				r.Username, r.Password = "", ""
+			},
+			wantGroups: 1,
+		},
+		{
+			name: "Docker discovery matches explicit credentials",
+			change: func(r *model.RegOpt, _ *model.Image) {
+				r.Username, r.Password = "", ""
+			},
+			wantGroups: 1,
 		},
 		{
 			name:       "different TLS policy",
@@ -747,6 +771,7 @@ func TestSharedAnalysisRegistryOptions(t *testing.T) {
 			var plan jobPlan
 			di.createJob(model.Job{Provider: "file", Image: image}, &plan)
 			di.createJob(model.Job{Provider: "docker", Image: other}, &plan)
+			require.Len(t, plan.clients, tt.wantGroups)
 			require.Len(t, plan.jobs, tt.wantGroups)
 		})
 	}
@@ -820,6 +845,34 @@ func TestSharedAnalysisTagExpansion(t *testing.T) {
 		require.Equal(t, map[string]int{"1.0.0": 2, "2.0.0": 1, "3.0.0": 2}, counts)
 		require.NoError(t, di.db.Close())
 	}
+}
+
+func TestCredentialFileFailureRecordsImageError(t *testing.T) {
+	di := newTestDiun(t, "")
+	defer di.db.Close()
+	reg := (&model.RegOpt{}).GetDefaults()
+	reg.Name = "private"
+	reg.Auth = &model.RegistryAuth{Static: &auth.StaticOptions{UsernameFile: filepath.Join(t.TempDir(), "missing")}}
+	di.cfg.RegOpts = model.RegOpts{*reg}
+	job := model.Job{
+		Provider: "file",
+		Image: model.Image{
+			Name:     "example.com/test:latest",
+			RegOpt:   reg.Name,
+			Metadata: map[string]string{"team": "ops"},
+		},
+	}
+	var plan jobPlan
+	di.createJob(job, &plan)
+	require.Empty(t, plan.clients)
+	require.Empty(t, plan.jobs)
+	require.Equal(t, 1, plan.results.CountError)
+	require.Len(t, plan.results.Entries, 1)
+	entry := plan.results.Entries[0]
+	require.Equal(t, model.ImageStatusError, entry.Status)
+	require.Equal(t, job.Image.Name, entry.Image.String())
+	require.Equal(t, job.Provider, entry.Provider)
+	require.Equal(t, job.Image.Metadata, entry.Metadata)
 }
 
 func TestSharedAnalysisUnknownRegistryOptions(t *testing.T) {
@@ -899,4 +952,94 @@ func TestSharedAnalysisDatabaseReadFailure(t *testing.T) {
 	})
 	require.Equal(t, model.ImageStatusError, entries[0].Status)
 	require.Equal(t, model.ImageStatusSkip, entries[1].Status)
+}
+
+func TestLoadAuthStaticFailures(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing")
+	emptyUsername := filepath.Join(dir, "username")
+	require.NoError(t, os.WriteFile(emptyUsername, nil, 0o600))
+	for _, tc := range []struct {
+		name string
+		reg  model.RegOpt
+	}{
+		{
+			name: "explicit static failure stops",
+			reg: model.RegOpt{
+				Auth: &model.RegistryAuth{Static: &auth.StaticOptions{Username: "user", PasswordFile: missing}},
+			},
+		},
+		{
+			name: "empty explicit username file stops",
+			reg: model.RegOpt{
+				Auth: &model.RegistryAuth{Static: &auth.StaticOptions{UsernameFile: emptyUsername}},
+			},
+		},
+		{
+			name: "legacy password failure stops",
+			reg: model.RegOpt{
+				Username:     "user",
+				PasswordFile: missing,
+			},
+		},
+		{
+			name: "legacy username failure stops",
+			reg: model.RegOpt{
+				UsernameFile: missing,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider, err := loadAuth(&tc.reg, "diun-auth-test.invalid", zerolog.Nop())
+			require.Error(t, err)
+			require.Nil(t, provider)
+		})
+	}
+}
+
+func TestLoadAuthDockerDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DOCKER_CONFIG", dir)
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	emptyUsername := filepath.Join(dir, "username")
+	require.NoError(t, os.WriteFile(emptyUsername, nil, 0o600))
+	for _, tc := range []struct {
+		name        string
+		config      string
+		reg         model.RegOpt
+		wantWarning bool
+	}{
+		{
+			name:   "no credentials",
+			config: `{"auths":{}}`,
+		},
+		{
+			name:        "invalid Docker config",
+			config:      "{",
+			wantWarning: true,
+		},
+		{
+			name:        "empty legacy username uses Docker discovery",
+			config:      "{",
+			reg:         model.RegOpt{UsernameFile: emptyUsername},
+			wantWarning: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.json"), []byte(tc.config), 0o600))
+			var output bytes.Buffer
+			provider, err := loadAuth(&tc.reg, "diun-auth-test.invalid", zerolog.New(&output))
+			require.NoError(t, err)
+			require.Equal(t, auth.Docker{}, provider)
+			if tc.wantWarning {
+				var event map[string]any
+				require.NoError(t, json.Unmarshal(output.Bytes(), &event))
+				require.Equal(t, "warn", event["level"])
+				require.Contains(t, event["message"], "continuing anonymously")
+			} else {
+				require.Empty(t, output.String())
+			}
+		})
+	}
 }

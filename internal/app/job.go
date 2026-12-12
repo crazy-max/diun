@@ -8,17 +8,18 @@ import (
 
 	"github.com/crazy-max/diun/v4/internal/matcher"
 	"github.com/crazy-max/diun/v4/internal/model"
-	"github.com/crazy-max/diun/v4/internal/secret"
 	"github.com/crazy-max/diun/v4/pkg/registry"
+	"github.com/crazy-max/diun/v4/pkg/registry/auth"
+	"github.com/pkg/errors"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	podmanmanifest "go.podman.io/image/v5/manifest"
-	"go.podman.io/image/v5/pkg/docker/config"
-	"go.podman.io/image/v5/types"
 )
 
 // jobPlan is built on the discovery goroutine before any analysis writes to the
 // database. Clients with identical effective options share concrete targets.
 type jobPlan struct {
+	results model.NotifEntries
 	clients map[registry.Options]*registry.Client
 	groups  map[analysisKey]*analysisJob
 	jobs    []*analysisJob
@@ -80,15 +81,6 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 		reg = (&model.RegOpt{}).GetDefaults()
 	}
 
-	regUser, err := secret.GetSecret(reg.Username, reg.UsernameFile)
-	if err != nil {
-		log.Warn().Err(err).Msgf("Cannot retrieve username secret for regopts %s", reg.Name)
-	}
-	regPassword, err := secret.GetSecret(reg.Password, reg.PasswordFile)
-	if err != nil {
-		log.Warn().Err(err).Msgf("Cannot retrieve password secret for regopts %s", reg.Name)
-	}
-
 	// Validate include/exclude tags
 	for _, includeTag := range job.Image.IncludeTags {
 		if _, err := regexp.Compile(includeTag); err != nil {
@@ -103,21 +95,20 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 		}
 	}
 
-	var auth types.DockerAuthConfig
-	if len(regUser) > 0 {
-		auth = types.DockerAuthConfig{
-			Username: regUser,
-			Password: regPassword,
-		}
-	} else {
-		auth, err = config.GetCredentials(nil, job.RegImage.Domain)
-		if err != nil {
-			sublog.Warn().Err(err).Msg("Error seeking Docker credentials")
-		}
+	authProvider, err := loadAuth(reg, job.RegImage.Domain, sublog)
+	if err != nil {
+		sublog.Warn().Err(err).Str("regopt", reg.Name).Msg("Cannot load registry credentials")
+		plan.results.Add(model.NotifEntry{
+			Status:   model.ImageStatusError,
+			Provider: job.Provider,
+			Image:    job.RegImage,
+			Metadata: job.Image.Metadata,
+		})
+		return
 	}
 
 	opts := registry.Options{
-		Auth:          auth,
+		AuthProvider:  authProvider,
 		Timeout:       *reg.Timeout,
 		InsecureTLS:   *reg.InsecureTLS,
 		UserAgent:     di.meta.UserAgent,
@@ -130,14 +121,16 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 	if plan.clients == nil {
 		plan.clients = make(map[registry.Options]*registry.Client)
 	}
-	job.Registry = plan.clients[opts]
+	key := opts
+	key.AuthProvider = auth.CacheKey(authProvider)
+	job.Registry = plan.clients[key]
 	if job.Registry == nil {
 		job.Registry, err = registry.New(opts)
 		if err != nil {
 			sublog.Error().Err(err).Msg("Cannot create registry client")
 			return
 		}
-		plan.clients[opts] = job.Registry
+		plan.clients[key] = job.Registry
 	}
 
 	di.addJob(job, plan)
@@ -183,6 +176,41 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 			continue
 		}
 		di.addJob(job, plan)
+	}
+}
+
+// loadAuth selects credentials for a job. Docker discovery is best effort.
+func loadAuth(reg *model.RegOpt, domain string, logger zerolog.Logger) (auth.Provider, error) {
+	switch reg.Auth {
+	case nil:
+		// TODO: Remove legacy top-level credential support in a future release. Users should migrate to auth.static.
+		provider, staticErr := auth.NewStatic(auth.StaticOptions{
+			Username:     reg.Username,
+			UsernameFile: reg.UsernameFile,
+			Password:     reg.Password,
+			PasswordFile: reg.PasswordFile,
+		})
+		if staticErr != nil {
+			return nil, staticErr
+		}
+		if provider.Username != "" {
+			return provider, nil
+		}
+		docker, err := auth.NewDocker(domain)
+		if err != nil {
+			logger.Warn().Err(err).Str("regopt", reg.Name).Msg("Cannot discover Docker credentials, continuing anonymously")
+			return auth.Docker{}, nil
+		}
+		return docker, nil
+	default:
+		provider, err := auth.NewStatic(*reg.Auth.Static)
+		if err != nil {
+			return nil, errors.Wrap(err, "cannot configure static credentials")
+		}
+		if provider.Username == "" {
+			return nil, errors.New("auth.static username is empty")
+		}
+		return provider, nil
 	}
 }
 

@@ -107,14 +107,18 @@ You can override this using the [`--config` flag or `CONFIG` env var with `serve
 
     regopts:
       - name: "myregistry"
-        username: foo
-        password: bar
+        auth:
+          static:
+            username: foo
+            password: bar
         timeout: 20s
         insecureTLS: true
-      - name: "docker.io"
+      - name: "docker.io/"
         selector: image
-        username: foo2
-        password: bar2
+        auth:
+          static:
+            username: foo2
+            password: bar2
 
     providers:
       docker:
@@ -193,14 +197,18 @@ All configuration from file can be transposed into environment variables. As an 
         timeout: 10s
 
     regopts:
-      - name: "docker.io"
+      - name: "docker.io/"
         selector: image
-        username: foo
-        password: bar
-      - name: "registry.gitlab.com"
+        auth:
+          static:
+            username: foo
+            password: bar
+      - name: "registry.gitlab.com/"
         selector: image
-        username: fii
-        password: bor
+        auth:
+          static:
+            username: fii
+            password: bor
         timeout: 20s
 
     providers:
@@ -253,14 +261,14 @@ Can be transposed to:
     DIUN_NOTIF_WEBHOOK_HEADERS_AUTHORIZATION=Token123456
     DIUN_NOTIF_WEBHOOK_TIMEOUT=10s
 
-    DIUN_REGOPTS_0_NAME=docker.io
+    DIUN_REGOPTS_0_NAME=docker.io/
     DIUN_REGOPTS_0_SELECTOR=image
-    DIUN_REGOPTS_0_USERNAME=foo
-    DIUN_REGOPTS_0_PASSWORD=bar
-    DIUN_REGOPTS_1_NAME=registry.gitlab.com
+    DIUN_REGOPTS_0_AUTH_STATIC_USERNAME=foo
+    DIUN_REGOPTS_0_AUTH_STATIC_PASSWORD=bar
+    DIUN_REGOPTS_1_NAME=registry.gitlab.com/
     DIUN_REGOPTS_1_SELECTOR=image
-    DIUN_REGOPTS_1_USERNAME=fii
-    DIUN_REGOPTS_1_PASSWORD=bor
+    DIUN_REGOPTS_1_AUTH_STATIC_USERNAME=fii
+    DIUN_REGOPTS_1_AUTH_STATIC_PASSWORD=bor
     DIUN_REGOPTS_1_TIMEOUT=20s
 
     DIUN_PROVIDERS_KUBERNETES_TLSINSECURE=false

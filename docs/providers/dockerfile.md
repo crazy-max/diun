@@ -22,10 +22,12 @@ watch:
   schedule: "0 */6 * * *"
 
 regopts:
-  - name: "docker.io"
+  - name: "docker.io/"
     selector: image
-    username: foo
-    password: bar
+    auth:
+      static:
+        username: foo
+        password: bar
 
 providers:
   dockerfile:
