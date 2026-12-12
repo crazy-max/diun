@@ -46,7 +46,6 @@ func (s *ServeCmd) Run(ctx *Context) error {
 	if err != nil {
 		return errors.Wrap(err, "cannot load configuration")
 	}
-	log.Debug().Interface("config", cfg).Msg("Configuration")
 
 	if len(s.Profiler) > 0 && len(s.ProfilerPath) > 0 {
 		profilerPath := path.Clean(s.ProfilerPath)
