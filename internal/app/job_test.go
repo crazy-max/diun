@@ -847,6 +847,34 @@ func TestSharedAnalysisTagExpansion(t *testing.T) {
 	}
 }
 
+func TestCredentialFileFailureRecordsImageError(t *testing.T) {
+	di := newTestDiun(t, "")
+	defer di.db.Close()
+	reg := (&model.RegOpt{}).GetDefaults()
+	reg.Name = "private"
+	reg.Auth = &model.RegistryAuth{Static: &auth.StaticOptions{UsernameFile: filepath.Join(t.TempDir(), "missing")}}
+	di.cfg.RegOpts = model.RegOpts{*reg}
+	job := model.Job{
+		Provider: "file",
+		Image: model.Image{
+			Name:     "example.com/test:latest",
+			RegOpt:   reg.Name,
+			Metadata: map[string]string{"team": "ops"},
+		},
+	}
+	var plan jobPlan
+	di.createJob(job, &plan)
+	require.Empty(t, plan.clients)
+	require.Empty(t, plan.jobs)
+	require.Equal(t, 1, plan.results.CountError)
+	require.Len(t, plan.results.Entries, 1)
+	entry := plan.results.Entries[0]
+	require.Equal(t, model.ImageStatusError, entry.Status)
+	require.Equal(t, job.Image.Name, entry.Image.String())
+	require.Equal(t, job.Provider, entry.Provider)
+	require.Equal(t, job.Image.Metadata, entry.Metadata)
+}
+
 func TestSharedAnalysisUnknownRegistryOptions(t *testing.T) {
 	di := newTestDiun(t, "")
 	defer di.db.Close()

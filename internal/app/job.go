@@ -19,6 +19,7 @@ import (
 // jobPlan is built on the discovery goroutine before any analysis writes to the
 // database. Clients with identical effective options share concrete targets.
 type jobPlan struct {
+	results model.NotifEntries
 	clients map[registry.Options]*registry.Client
 	groups  map[analysisKey]*analysisJob
 	jobs    []*analysisJob
@@ -97,6 +98,12 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 	authProvider, err := loadAuth(reg, job.RegImage.Domain, sublog)
 	if err != nil {
 		sublog.Warn().Err(err).Str("regopt", reg.Name).Msg("Cannot load registry credentials")
+		plan.results.Add(model.NotifEntry{
+			Status:   model.ImageStatusError,
+			Provider: job.Provider,
+			Image:    job.RegImage,
+			Metadata: job.Image.Metadata,
+		})
 		return
 	}
 

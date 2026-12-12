@@ -227,12 +227,12 @@ func (di *Diun) Run() {
 	}
 
 	log.Info().Msg("Cron triggered")
-	entries := new(model.NotifEntries)
+	var plan jobPlan
+	entries := &plan.results
 	var entriesMu sync.Mutex
 	di.HealthchecksStart()
 	defer di.HealthchecksSuccess(entries)
 
-	var plan jobPlan
 	provider.WalkJobs(func(job model.Job) {
 		di.createJob(job, &plan)
 	},
