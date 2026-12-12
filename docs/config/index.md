@@ -113,7 +113,7 @@ You can override this using the [`--config` flag or `CONFIG` env var with `serve
             password: bar
         timeout: 20s
         insecureTLS: true
-      - name: "docker.io"
+      - name: "docker.io/"
         selector: image
         auth:
           static:
@@ -197,13 +197,13 @@ All configuration from file can be transposed into environment variables. As an 
         timeout: 10s
 
     regopts:
-      - name: "docker.io"
+      - name: "docker.io/"
         selector: image
         auth:
           static:
             username: foo
             password: bar
-      - name: "registry.gitlab.com"
+      - name: "registry.gitlab.com/"
         selector: image
         auth:
           static:
@@ -261,11 +261,11 @@ Can be transposed to:
     DIUN_NOTIF_WEBHOOK_HEADERS_AUTHORIZATION=Token123456
     DIUN_NOTIF_WEBHOOK_TIMEOUT=10s
 
-    DIUN_REGOPTS_0_NAME=docker.io
+    DIUN_REGOPTS_0_NAME=docker.io/
     DIUN_REGOPTS_0_SELECTOR=image
     DIUN_REGOPTS_0_AUTH_STATIC_USERNAME=foo
     DIUN_REGOPTS_0_AUTH_STATIC_PASSWORD=bar
-    DIUN_REGOPTS_1_NAME=registry.gitlab.com
+    DIUN_REGOPTS_1_NAME=registry.gitlab.com/
     DIUN_REGOPTS_1_SELECTOR=image
     DIUN_REGOPTS_1_AUTH_STATIC_USERNAME=fii
     DIUN_REGOPTS_1_AUTH_STATIC_PASSWORD=bor

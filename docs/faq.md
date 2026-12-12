@@ -326,7 +326,7 @@ To solve this you must first be authenticated against the registry through the [
 
 ```yaml
 regopts:
-  - name: "docker.io"
+  - name: "docker.io/"
     selector: image
     auth:
       static:
@@ -354,7 +354,7 @@ registry through the [`regopts` settings](config/regopts.md):
 
 ```yaml
 regopts:
-  - name: "docker.io"
+  - name: "docker.io/"
     selector: image
     auth:
       static:
