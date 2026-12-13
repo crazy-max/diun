@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/crazy-max/diun/v4/internal/notif"
 	"github.com/crazy-max/diun/v4/pkg/registry"
 	"github.com/opencontainers/go-digest"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
 
@@ -691,6 +693,139 @@ func TestSharedAnalysis(t *testing.T) {
 					require.Empty(t, reports)
 				}
 			}
+		})
+	}
+}
+
+func TestRegistryCredentials(t *testing.T) {
+	dir := t.TempDir()
+	authFile := filepath.Join(dir, "config.json")
+	require.NoError(t, os.WriteFile(authFile, []byte(`{"auths":{"example.com":{"auth":"ZG9ja2VyOnB3"}}}`), 0o600))
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("DOCKER_CONFIG", dir)
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	empty := filepath.Join(dir, "empty")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	missing := filepath.Join(dir, "missing")
+	userFile := filepath.Join(dir, "username")
+	passwordFile := filepath.Join(dir, "password")
+	require.NoError(t, os.WriteFile(userFile, []byte("file-user"), 0o600))
+	require.NoError(t, os.WriteFile(passwordFile, []byte("file-password"), 0o600))
+	for _, tt := range []struct {
+		name                            string
+		reg                             model.RegOpt
+		wantUser, wantPassword, wantErr string
+	}{
+		{
+			name:         "Docker discovery without a username source",
+			reg:          model.RegOpt{PasswordFile: missing},
+			wantUser:     "docker",
+			wantPassword: "pw",
+		},
+		{
+			name:    "unreadable username file",
+			reg:     model.RegOpt{UsernameFile: missing},
+			wantErr: "read registry username",
+		},
+		{
+			name:    "empty username file",
+			reg:     model.RegOpt{UsernameFile: empty},
+			wantErr: "registry username is empty",
+		},
+		{
+			name:    "unreadable password file",
+			reg:     model.RegOpt{Username: "static", PasswordFile: missing},
+			wantErr: "read registry password",
+		},
+		{
+			name:    "empty password file",
+			reg:     model.RegOpt{Username: "static", PasswordFile: empty},
+			wantErr: "registry password is empty",
+		},
+		{
+			name:    "username without a password",
+			reg:     model.RegOpt{Username: "static"},
+			wantErr: "registry password is empty",
+		},
+		{
+			name:         "username and password from files",
+			reg:          model.RegOpt{UsernameFile: userFile, PasswordFile: passwordFile},
+			wantUser:     "file-user",
+			wantPassword: "file-password",
+		},
+		{
+			name:         "inline values take precedence",
+			reg:          model.RegOpt{Username: "static", UsernameFile: missing, Password: "pw", PasswordFile: missing},
+			wantUser:     "static",
+			wantPassword: "pw",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			credentials, err := registryCredentials(&tt.reg, "example.com", zerolog.Nop())
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.wantUser, credentials.Username)
+			require.Equal(t, tt.wantPassword, credentials.Password)
+		})
+	}
+}
+
+func TestScanWithUnreadableCredentials(t *testing.T) {
+	di := newTestDiun(t, "")
+	defer di.db.Close()
+	reg := (&model.RegOpt{}).GetDefaults()
+	reg.Name, reg.Username, reg.PasswordFile = "private", "user", filepath.Join(t.TempDir(), "missing")
+	di.cfg.RegOpts = model.RegOpts{*reg}
+	for _, tt := range []struct {
+		name      string
+		mode      registry.WatchMode
+		exclude   []string
+		immutable bool
+		want      model.ImageStatus
+	}{
+		{
+			name: "manifest needs credentials",
+			mode: registry.WatchModeTag,
+			want: model.ImageStatusError,
+		},
+		{
+			name:    "excluded tag",
+			mode:    registry.WatchModeTag,
+			exclude: []string{".*"},
+			want:    model.ImageStatusSkip,
+		},
+		{
+			name:      "known immutable tag",
+			mode:      registry.WatchModeTag,
+			immutable: true,
+			want:      model.ImageStatusSkip,
+		},
+		{
+			name:    "tag discovery needs credentials even when seed is excluded",
+			mode:    registry.WatchModeAll,
+			exclude: []string{".*"},
+			want:    model.ImageStatusError,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			image := model.Image{Name: "example.com/test:latest", RegOpt: reg.Name, WatchMode: tt.mode, ExcludeTags: tt.exclude, AssumeImmutableTags: &tt.immutable}
+			if tt.immutable {
+				ref, err := registry.ParseImage(registry.ParseImageOptions{Name: image.Name})
+				require.NoError(t, err)
+				require.NoError(t, di.db.PutManifest(ref, registry.Manifest{Name: ref.Name(), Digest: digest.FromString("cached")}))
+			}
+			var plan jobPlan
+			di.createJob(model.Job{Image: image}, &plan)
+			require.Empty(t, plan.clients)
+			require.Len(t, plan.jobs, 1)
+			results := di.runJobs(plan.jobs[0])
+			require.Len(t, results, 1)
+			require.Equal(t, tt.want, results[0].Status)
 		})
 	}
 }

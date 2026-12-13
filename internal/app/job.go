@@ -10,6 +10,8 @@ import (
 	"github.com/crazy-max/diun/v4/internal/model"
 	"github.com/crazy-max/diun/v4/internal/secret"
 	"github.com/crazy-max/diun/v4/pkg/registry"
+	"github.com/pkg/errors"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	podmanmanifest "go.podman.io/image/v5/manifest"
 	"go.podman.io/image/v5/pkg/docker/config"
@@ -38,6 +40,7 @@ type analysisKey struct {
 type analysisJob struct {
 	consumers []model.Job
 	baseline  registry.Manifest
+	authErr   error
 	err       error
 }
 
@@ -80,15 +83,6 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 		reg = (&model.RegOpt{}).GetDefaults()
 	}
 
-	regUser, err := secret.GetSecret(reg.Username, reg.UsernameFile)
-	if err != nil {
-		log.Warn().Err(err).Msgf("Cannot retrieve username secret for regopts %s", reg.Name)
-	}
-	regPassword, err := secret.GetSecret(reg.Password, reg.PasswordFile)
-	if err != nil {
-		log.Warn().Err(err).Msgf("Cannot retrieve password secret for regopts %s", reg.Name)
-	}
-
 	// Validate include/exclude tags
 	for _, includeTag := range job.Image.IncludeTags {
 		if _, err := regexp.Compile(includeTag); err != nil {
@@ -103,21 +97,23 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 		}
 	}
 
-	var auth types.DockerAuthConfig
-	if len(regUser) > 0 {
-		auth = types.DockerAuthConfig{
-			Username: regUser,
-			Password: regPassword,
-		}
-	} else {
-		auth, err = config.GetCredentials(nil, job.RegImage.Domain)
-		if err != nil {
-			sublog.Warn().Err(err).Msg("Error seeking Docker credentials")
-		}
+	credentials, err := registryCredentials(reg, job.RegImage.Domain, sublog)
+	if err != nil {
+		// A tag-only watch can still skip a known immutable tag using its cached
+		// manifest. runJobs uses the baseline only if the database read succeeded.
+		baseline, dbErr := di.db.GetPlatformManifest(job.RegImage, job.Image.Platform)
+		// Keep failed credential lookups out of the shared client and job caches.
+		plan.jobs = append(plan.jobs, &analysisJob{
+			consumers: []model.Job{job},
+			baseline:  baseline,
+			err:       dbErr,
+			authErr:   errors.Wrapf(err, "regopt %q", reg.Name),
+		})
+		return
 	}
 
 	opts := registry.Options{
-		Auth:          auth,
+		Auth:          credentials,
 		Timeout:       *reg.Timeout,
 		InsecureTLS:   *reg.InsecureTLS,
 		UserAgent:     di.meta.UserAgent,
@@ -186,6 +182,31 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 	}
 }
 
+func registryCredentials(reg *model.RegOpt, domain string, logger zerolog.Logger) (types.DockerAuthConfig, error) {
+	if reg.Username == "" && reg.UsernameFile == "" {
+		credentials, err := config.GetCredentials(nil, domain)
+		if err != nil {
+			logger.Warn().Err(err).Msg("Cannot load Docker credentials, continuing anonymously")
+		}
+		return credentials, nil
+	}
+	username, err := secret.GetSecret(reg.Username, reg.UsernameFile)
+	if err != nil {
+		return types.DockerAuthConfig{}, errors.Wrap(err, "read registry username")
+	}
+	if username == "" {
+		return types.DockerAuthConfig{}, errors.New("registry username is empty")
+	}
+	password, err := secret.GetSecret(reg.Password, reg.PasswordFile)
+	if err != nil {
+		return types.DockerAuthConfig{}, errors.Wrap(err, "read registry password")
+	}
+	if password == "" {
+		return types.DockerAuthConfig{}, errors.New("registry password is empty")
+	}
+	return types.DockerAuthConfig{Username: username, Password: password}, nil
+}
+
 func (plan *jobPlan) selectTags(job model.Job, opts registry.TagsOptions) (*registry.Tags, error) {
 	if _, err := opts.Select(nil); err != nil {
 		return nil, err
@@ -231,6 +252,12 @@ func (di *Diun) runJobs(group *analysisJob) []model.NotifEntry {
 			Image:    job.RegImage,
 			Metadata: job.Image.Metadata,
 		}
+		// Repository watches need credentials to discover tags even if the
+		// configured tag itself would be skipped.
+		if group.authErr != nil && job.Image.WatchMode != registry.WatchModeTag && job.RegImage.Domain != "" {
+			sublog.Error().Err(group.authErr).Msg("Cannot list tags from registry")
+			continue
+		}
 		if !matcher.IsIncluded(job.RegImage.Tag, job.Image.IncludeTags) {
 			entries[i].Status = model.ImageStatusSkip
 			sublog.Debug().Str("provider", job.Provider).Msg("Tag not included")
@@ -255,6 +282,10 @@ func (di *Diun) runJobs(group *analysisJob) []model.NotifEntry {
 		sublog.Error().Err(group.err).Msg("Cannot get manifest from db")
 	}
 	if len(active) == 0 {
+		return entries
+	}
+	if group.authErr != nil {
+		sublog.Warn().Err(group.authErr).Msg("Cannot get remote manifest")
 		return entries
 	}
 

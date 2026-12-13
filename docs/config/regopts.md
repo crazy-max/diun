@@ -11,21 +11,27 @@ regopts:
     username: fii
     password: bor
     timeout: 30s
-  - name: "docker.io"
-    selector: image
-    username: foo
-    password: bar
-  - name: "docker.io/crazymax"
+  - name: "docker.io/crazymax/"
     selector: image
     usernameFile: /run/secrets/username
     passwordFile: /run/secrets/password
+  - name: "docker.io/"
+    selector: image
+    username: foo
+    password: bar
 ```
 
 * `myregistry` will be used as a `name` selector (default) if referenced by its [name](#name).
-* `docker.io` will be used as an `image` selector. If an image is on DockerHub (`docker.io` domain), this registry
-options will be selected if not referenced as a `regopt` name.
-* `docker.io/crazymax` will be used as an `image` selector. If an image is on DockerHub and in `crazymax` namespace,
-this registry options will be selected if not referenced as a `regopt` name.
+* `docker.io/crazymax/` matches first for images in the `crazymax` namespace.
+* `docker.io/` supplies credentials for other Docker Hub images.
+
+When you set `username` or `usernameFile`, Diun uses the configured registry
+credentials. Both the username and password must be nonempty. If either value
+is missing or Diun cannot read a required secret file, the registry check fails.
+
+When both username fields are unset, Diun ignores `password` and `passwordFile`
+during the scan and looks up Docker credentials for the registry. If none are
+available, Diun tries anonymous access.
 
 ## Configuration
 
@@ -58,7 +64,9 @@ What kind of selector to use to retrieve registry options. (default `name`)
     * Accepted values are `name` or `image`
 
 * `name` selector is the default value and will retrieve this registry options only if it's referenced by its [name](#name).
-* `image` selector will retrieve this registry options if the given image matches the registry domain or repository path.
+* `image` matches a prefix of the full image name. Diun uses the first match,
+  so list more specific prefixes first. End a registry or namespace prefix
+  with `/` to match that exact registry or namespace.
 
 !!! example "Config file"
     ```yaml
@@ -79,6 +87,7 @@ Registry username.
     regopts:
       - name: "myregistry"
         username: foo
+        passwordFile: /run/secrets/password
     ```
 
 !!! abstract "Environment variables"
@@ -93,6 +102,7 @@ Use content of secret file as registry username if `username` not defined.
     regopts:
       - name: "myregistry"
         usernameFile: /run/secrets/username
+        passwordFile: /run/secrets/password
     ```
 
 !!! abstract "Environment variables"
@@ -121,6 +131,7 @@ Use content of secret file as registry password if `password` not defined.
     ```yaml
     regopts:
       - name: "myregistry"
+        username: foo
         passwordFile: /run/secrets/password
     ```
 
