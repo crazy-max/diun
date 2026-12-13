@@ -27,6 +27,14 @@ options will be selected if not referenced as a `regopt` name.
 * `docker.io/crazymax` will be used as an `image` selector. If an image is on DockerHub and in `crazymax` namespace,
 this registry options will be selected if not referenced as a `regopt` name.
 
+When you set `username` or `usernameFile`, Diun uses the configured registry
+credentials. Both the username and password must be nonempty. If either value
+is missing or Diun cannot read a required secret file, the registry check fails.
+
+When both username fields are unset, Diun ignores `password` and `passwordFile`
+during the scan and looks up Docker credentials for the registry. If none are
+available, Diun tries anonymous access.
+
 ## Configuration
 
 ### `name`
@@ -79,6 +87,7 @@ Registry username.
     regopts:
       - name: "myregistry"
         username: foo
+        passwordFile: /run/secrets/password
     ```
 
 !!! abstract "Environment variables"
@@ -93,6 +102,7 @@ Use content of secret file as registry username if `username` not defined.
     regopts:
       - name: "myregistry"
         usernameFile: /run/secrets/username
+        passwordFile: /run/secrets/password
     ```
 
 !!! abstract "Environment variables"
@@ -121,6 +131,7 @@ Use content of secret file as registry password if `password` not defined.
     ```yaml
     regopts:
       - name: "myregistry"
+        username: foo
         passwordFile: /run/secrets/password
     ```
 

@@ -1037,6 +1037,49 @@ func TestRegistrySharedAnalysisFailureRecovery(t *testing.T) {
 	}
 }
 
+func TestRegistryPasswordFileRecovery(t *testing.T) {
+	f := newRegistryFixture(t)
+	target, err := url.Parse(f.url)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		proxy.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+
+	passwordFile := filepath.Join(t.TempDir(), "password")
+	require.NoError(t, os.WriteFile(passwordFile, []byte("secret"), 0o600))
+	f.cfg.RegOpts[0].Username = "watcher"
+	f.cfg.RegOpts[0].PasswordFile = passwordFile
+	image := f.image("latest")
+	// Count scan requests through the proxy while pushing directly to the registry.
+	image.Name = strings.TrimPrefix(server.URL, "http://") + "/" + f.repo + ":latest"
+
+	first := f.push(t, "latest", "first")
+	_, saved := f.scan(t, image)
+	require.Len(t, saved, 1)
+	require.Equal(t, first, saved[0].Digest)
+	before := requests.Load()
+	require.Positive(t, before)
+
+	second := f.push(t, "latest", "second")
+	require.NoError(t, os.Remove(passwordFile))
+	reports, saved := f.scan(t, image)
+	require.Equal(t, before, requests.Load())
+	require.Empty(t, reports)
+	require.Len(t, saved, 1)
+	require.Equal(t, first, saved[0].Digest)
+
+	require.NoError(t, os.WriteFile(passwordFile, []byte("secret"), 0o600))
+	reports, saved = f.scan(t, image)
+	require.Len(t, reports, 1)
+	require.Equal(t, "update", reports[0]["status"])
+	require.Len(t, saved, 1)
+	require.Equal(t, second, saved[0].Digest)
+}
+
 func TestRegistrySharedAnalysisCredentialIsolation(t *testing.T) {
 	for _, workers := range []int{1, 4} {
 		t.Run(fmt.Sprintf("workers=%d", workers), func(t *testing.T) {
