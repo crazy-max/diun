@@ -188,6 +188,12 @@ func TestTagsWatchMode(t *testing.T) {
 			wantErr: "requires a semantic version tag",
 		},
 		{
+			name:    "prefixed baseline without pattern",
+			mode:    WatchModeSemver,
+			current: "alpine-v19.6.1",
+			wantErr: "requires a semantic version tag",
+		},
+		{
 			name:    "invalid mode",
 			mode:    "invalid",
 			current: "1.5.0",
@@ -200,7 +206,7 @@ func TestTagsWatchMode(t *testing.T) {
 			allTags := []string{
 				"latest", "edge", "1.4.0", "1.5.0", "v1.5.0", "v1.5.1",
 				"1.6.0", "2.0.0-rc.1", "2.0.0", "20260616", "nightly-20260616",
-				"ubuntu-5.0", "1.6", "3", "1.6.0-alpine",
+				"ubuntu-5.0", "1.6", "3", "1.6.0-alpine", "alpine-v20.0.0",
 			}
 			r.addTagsPage("", allTags, "")
 			image, err := ParseImage(ParseImageOptions{Name: r.imageName(tt.current)})
@@ -252,6 +258,107 @@ func TestTagsWatchModeFiltersBeforeMax(t *testing.T) {
 		OutsideWatchMode: 3,
 		Total:            8,
 	}, tags)
+}
+
+func TestTagsWatchModeSemverTagPattern(t *testing.T) {
+	tests := []struct {
+		name string
+		mode WatchMode
+		tag  string
+		want []string
+	}{
+		{
+			name: "stable releases",
+			mode: WatchModeSemver,
+			tag:  "alpine-v19.6.1",
+			want: []string{"alpine-v19.7.0", "alpine-v20.0.0"},
+		},
+		{
+			name: "prereleases included",
+			mode: WatchModeSemverPrereleases,
+			tag:  "alpine-v19.6.1",
+			want: []string{"alpine-v19.7.0-rc.1", "alpine-v19.7.0", "alpine-v20.0.0"},
+		},
+		{
+			name: "no newer matching release",
+			mode: WatchModeSemver,
+			tag:  "alpine-v20.0.0",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			image, err := ParseImage(ParseImageOptions{Name: "acme/myapp:" + tt.tag})
+			require.NoError(t, err)
+			tags, err := (TagsOptions{
+				Image:            image,
+				WatchMode:        tt.mode,
+				SemverTagPattern: `^alpine-v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$`,
+			}).Select([]string{
+				"alpine-v19.6.1",
+				"alpine-v19.7.0-rc.1",
+				"alpine-v19.7.0",
+				"alpine-v20.0.0",
+				"ubuntu-v21.0.0",
+				"latest",
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, tags.List)
+		})
+	}
+}
+
+func TestTagsWatchModeSemverTagPatternValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		pattern string
+		tag     string
+		wantErr string
+	}{
+		{
+			name:    "invalid regexp",
+			pattern: `^alpine-v(`,
+			tag:     "alpine-v19.6.1",
+			wantErr: "invalid semver tag pattern",
+		},
+		{
+			name:    "missing capture group",
+			pattern: `^alpine-v\d+\.\d+\.\d+$`,
+			tag:     "alpine-v19.6.1",
+			wantErr: "exactly one capture group, got 0",
+		},
+		{
+			name:    "multiple capture groups",
+			pattern: `^alpine-v(\d+)\.(\d+\.\d+)$`,
+			tag:     "alpine-v19.6.1",
+			wantErr: "exactly one capture group, got 2",
+		},
+		{
+			name:    "baseline does not match",
+			pattern: `^alpine-v(\d+\.\d+\.\d+)$`,
+			tag:     "ubuntu-v19.6.1",
+			wantErr: "requires a semantic version tag",
+		},
+		{
+			name:    "capture is not semver",
+			pattern: `^alpine-(.+)$`,
+			tag:     "alpine-edge",
+			wantErr: "requires a semantic version tag",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			image, err := ParseImage(ParseImageOptions{Name: "acme/myapp:" + tt.tag})
+			require.NoError(t, err)
+			_, err = (TagsOptions{
+				Image:            image,
+				WatchMode:        WatchModeSemver,
+				SemverTagPattern: tt.pattern,
+			}).Select(nil)
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
 }
 
 func TestTagsWatchModeAll(t *testing.T) {

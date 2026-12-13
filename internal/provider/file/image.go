@@ -96,6 +96,10 @@ func (c *Client) listFileImage() []model.Image {
 				item.MaxTags = c.defaults.MaxTags
 			}
 
+			if item.SemverTagPattern == "" {
+				item.SemverTagPattern = c.defaults.SemverTagPattern
+			}
+
 			// Set default IncludeTags
 			if len(item.IncludeTags) == 0 {
 				item.IncludeTags = c.defaults.IncludeTags

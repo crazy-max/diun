@@ -11,6 +11,7 @@ type Defaults struct {
 	NotifyOn            []NotifyOn         `yaml:"notifyOn,omitempty" json:"notifyOn,omitempty"`
 	MaxTags             int                `yaml:"maxTags,omitempty" json:"maxTags,omitempty"`
 	SortTags            registry.SortTag   `yaml:"sortTags,omitempty" json:"sortTags,omitempty"`
+	SemverTagPattern    string             `yaml:"semverTagPattern,omitempty" json:"semverTagPattern,omitempty"`
 	IncludeTags         []string           `yaml:"includeTags,omitempty" json:"includeTags,omitempty"`
 	ExcludeTags         []string           `yaml:"excludeTags,omitempty" json:"excludeTags,omitempty"`
 	AssumeImmutableTags *bool              `yaml:"assumeImmutableTags,omitempty" json:"assumeImmutableTags,omitempty"`

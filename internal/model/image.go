@@ -17,6 +17,7 @@ type Image struct {
 	NotifyOn            []NotifyOn         `yaml:"notify_on,omitempty" json:",omitempty"`
 	MaxTags             int                `yaml:"max_tags,omitempty" json:",omitempty"`
 	SortTags            registry.SortTag   `yaml:"sort_tags,omitempty" json:",omitempty"`
+	SemverTagPattern    string             `yaml:"semver_tag_pattern,omitempty" json:",omitempty"`
 	IncludeTags         []string           `yaml:"include_tags,omitempty" json:",omitempty"`
 	ExcludeTags         []string           `yaml:"exclude_tags,omitempty" json:",omitempty"`
 	AssumeImmutableTags *bool              `yaml:"assume_immutable_tags,omitempty" json:",omitempty"`

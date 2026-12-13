@@ -513,3 +513,32 @@ func TestListJobTagFilters(t *testing.T) {
 		})
 	}
 }
+
+func TestListJobSemverTagPattern(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "images.yml")
+	data, err := yaml.Marshal([]model.Image{
+		{
+			Name:             "alpine",
+			SemverTagPattern: `^alpine-v(\d+\.\d+\.\d+)$`,
+		},
+		{
+			Name: "traefik",
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filename, data, 0o600))
+
+	defaultPattern := `^default-v(\d+\.\d+\.\d+)$`
+	fc := New(
+		&model.PrdFile{Filename: filename},
+		&model.Defaults{
+			SortTags:         registry.SortTagReverse,
+			SemverTagPattern: defaultPattern,
+		},
+	)
+
+	jobs := fc.ListJob()
+	require.Len(t, jobs, 2)
+	assert.Equal(t, `^alpine-v(\d+\.\d+\.\d+)$`, jobs[0].Image.SemverTagPattern)
+	assert.Equal(t, defaultPattern, jobs[1].Image.SemverTagPattern)
+}

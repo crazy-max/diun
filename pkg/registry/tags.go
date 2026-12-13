@@ -27,12 +27,13 @@ type Tags struct {
 
 // TagsOptions holds docker tags image options
 type TagsOptions struct {
-	WatchMode WatchMode // An empty WatchMode means all.
-	Image     Image
-	Max       int
-	Sort      SortTag
-	Include   []string
-	Exclude   []string
+	WatchMode        WatchMode // An empty WatchMode means all.
+	Image            Image
+	Max              int
+	Sort             SortTag
+	SemverTagPattern string
+	Include          []string
+	Exclude          []string
 }
 
 // Tags returns tags of a Docker repository
@@ -74,8 +75,19 @@ func (opts TagsOptions) Select(tags []string) (*Tags, error) {
 		return &Tags{}, nil
 	}
 	var baseline string
+	var semverTagPattern *regexp.Regexp
 	if mode == WatchModeSemver || mode == WatchModeSemverPrereleases {
-		baseline = versionTag(opts.Image.Tag)
+		if opts.SemverTagPattern != "" {
+			var err error
+			semverTagPattern, err = regexp.Compile(opts.SemverTagPattern)
+			if err != nil {
+				return nil, errors.Wrap(err, "invalid semver tag pattern")
+			}
+			if semverTagPattern.NumSubexp() != 1 {
+				return nil, errors.Errorf("semver tag pattern must contain exactly one capture group, got %d", semverTagPattern.NumSubexp())
+			}
+		}
+		baseline = versionTag(opts.Image.Tag, semverTagPattern)
 		if baseline == "" {
 			return nil, errors.Errorf("watch mode %q requires a semantic version tag (major.minor.patch), got %q", mode, opts.Image.Tag)
 		}
@@ -103,7 +115,7 @@ func (opts TagsOptions) Select(tags []string) (*Tags, error) {
 			continue
 		}
 		if baseline != "" {
-			version := versionTag(tag)
+			version := versionTag(tag, semverTagPattern)
 			if version == "" || semver.Compare(version, baseline) <= 0 || (mode == WatchModeSemver && semver.Prerelease(version) != "") {
 				res.OutsideWatchMode++
 				continue
@@ -121,7 +133,14 @@ func (opts TagsOptions) Select(tags []string) (*Tags, error) {
 
 // versionTag accepts full semantic versions with an optional v prefix. Sorting
 // deliberately supports more tag formats than version comparisons do.
-func versionTag(tag string) string {
+func versionTag(tag string, pattern *regexp.Regexp) string {
+	if pattern != nil {
+		match := pattern.FindStringSubmatch(tag)
+		if len(match) != 2 || match[1] == "" {
+			return ""
+		}
+		tag = match[1]
+	}
 	version := "v" + strings.TrimPrefix(tag, "v")
 	core := version
 	if i := strings.IndexAny(core, "-+"); i >= 0 {
