@@ -94,6 +94,9 @@ func (p Parser) Parse(spec string) (Schedule, error) {
 	if strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=") {
 		var err error
 		i := strings.Index(spec, " ")
+		if i < 0 {
+			return nil, fmt.Errorf("missing schedule after time zone: %s", spec)
+		}
 		eq := strings.Index(spec, "=")
 		if loc, err = time.LoadLocation(spec[eq+1 : i]); err != nil {
 			return nil, fmt.Errorf("provided bad location %s: %v", spec[eq+1:i], err)
@@ -119,22 +122,24 @@ func (p Parser) Parse(spec string) (Schedule, error) {
 		return nil, err
 	}
 
-	field := func(field string, r bounds) uint64 {
+	field := func(name, value string, r bounds) uint64 {
 		if err != nil {
 			return 0
 		}
-		var bits uint64
-		bits, err = getField(field, r)
+		bits, fieldErr := getField(value, r)
+		if fieldErr != nil {
+			err = fmt.Errorf("%s field: %w", name, fieldErr)
+		}
 		return bits
 	}
 
 	var (
-		second     = field(fields[0], seconds)
-		minute     = field(fields[1], minutes)
-		hour       = field(fields[2], hours)
-		dayofmonth = field(fields[3], dom)
-		month      = field(fields[4], months)
-		dayofweek  = field(fields[5], dow)
+		second     = field("second", fields[0], seconds)
+		minute     = field("minute", fields[1], minutes)
+		hour       = field("hour", fields[2], hours)
+		dayofmonth = field("day-of-month", fields[3], dom)
+		month      = field("month", fields[4], months)
+		dayofweek  = field("day-of-week", fields[5], dow)
 	)
 	if err != nil {
 		return nil, err
@@ -234,8 +239,10 @@ func ParseStandard(standardSpec string) (Schedule, error) {
 // list of "ranges".
 func getField(field string, r bounds) (uint64, error) {
 	var bits uint64
-	ranges := strings.FieldsFunc(field, func(r rune) bool { return r == ',' })
-	for _, expr := range ranges {
+	for expr := range strings.SplitSeq(field, ",") {
+		if expr == "" {
+			return 0, fmt.Errorf("empty list item in field %q", field)
+		}
 		bit, err := getRange(expr, r)
 		if err != nil {
 			return bits, err
@@ -261,6 +268,9 @@ func getRange(expr string, r bounds) (uint64, error) {
 
 	var extra uint64
 	if lowAndHigh[0] == "*" || lowAndHigh[0] == "?" {
+		if !singleDigit {
+			return 0, fmt.Errorf("wildcard cannot be a range endpoint: %s", expr)
+		}
 		start = r.min
 		end = r.max
 		extra = starBit
@@ -291,8 +301,9 @@ func getRange(expr string, r bounds) (uint64, error) {
 			return 0, err
 		}
 
-		// Special handling: "N/step" means "N-max/step".
-		if singleDigit {
+		// N/step extends through the field maximum. An explicit Sunday 7
+		// already lies past Saturday, so it stands alone.
+		if singleDigit && (!r.sundayAlias || start != 7) {
 			end = r.max
 		}
 		if step > 1 {
@@ -305,8 +316,12 @@ func getRange(expr string, r bounds) (uint64, error) {
 	if start < r.min {
 		return 0, fmt.Errorf("beginning of range (%d) below minimum (%d): %s", start, r.min, expr)
 	}
-	if end > r.max {
-		return 0, fmt.Errorf("end of range (%d) above maximum (%d): %s", end, r.max, expr)
+	explicitMax := r.max
+	if r.sundayAlias {
+		explicitMax = 7
+	}
+	if end > explicitMax {
+		return 0, fmt.Errorf("end of range (%d) above maximum (%d): %s", end, explicitMax, expr)
 	}
 	if start > end {
 		return 0, fmt.Errorf("beginning of range (%d) beyond end of range (%d): %s", start, end, expr)
@@ -315,7 +330,11 @@ func getRange(expr string, r bounds) (uint64, error) {
 		return 0, fmt.Errorf("step of range should be a positive number: %s", expr)
 	}
 
-	return getBits(start, end, step) | extra, nil
+	bits := getBits(start, end, step)
+	if r.sundayAlias && bits&(1<<7) != 0 {
+		bits = bits&^(1<<7) | 1
+	}
+	return bits | extra, nil
 }
 
 // parseIntOrName returns the (possibly-named) integer contained in expr.
@@ -332,7 +351,7 @@ func parseIntOrName(expr string, names map[string]uint) (uint, error) {
 func mustParseInt(expr string) (uint, error) {
 	num, err := strconv.Atoi(expr)
 	if err != nil {
-		return 0, fmt.Errorf("failed to parse int from %s: %s", expr, err)
+		return 0, fmt.Errorf("failed to parse int from %s: %w", expr, err)
 	}
 	if num < 0 {
 		return 0, fmt.Errorf("negative number (%d) not allowed: %s", num, expr)
@@ -419,7 +438,6 @@ func parseDescriptor(descriptor string, loc *time.Location) (Schedule, error) {
 			Dow:      all(dow),
 			Location: loc,
 		}, nil
-
 	}
 
 	const every = "@every "
