@@ -63,6 +63,14 @@ func Load(config string) (*Config, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
+	for _, reg := range cfg.RegOpts {
+		switch {
+		case reg.Username != "" || reg.UsernameFile != "":
+			log.Warn().Str("regopt", reg.Name).Msg("top-level registry credentials are deprecated; use auth.static instead")
+		case reg.Password != "" || reg.PasswordFile != "":
+			log.Warn().Str("regopt", reg.Name).Msg("top-level registry password fields are unused without a username; remove them and leave auth unset to keep using Docker credentials")
+		}
+	}
 	if cfg.Defaults != nil && cfg.Defaults.WatchRepo != nil {
 		log.Warn().Msg("defaults.watchRepo / DIUN_DEFAULTS_WATCHREPO is deprecated; use defaults.watchMode / DIUN_DEFAULTS_WATCHMODE (true: all, false: tag)")
 	}

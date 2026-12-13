@@ -8,14 +8,12 @@ import (
 
 	"github.com/crazy-max/diun/v4/internal/matcher"
 	"github.com/crazy-max/diun/v4/internal/model"
-	"github.com/crazy-max/diun/v4/internal/secret"
 	"github.com/crazy-max/diun/v4/pkg/registry"
+	"github.com/crazy-max/diun/v4/pkg/registry/auth"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	podmanmanifest "go.podman.io/image/v5/manifest"
-	"go.podman.io/image/v5/pkg/docker/config"
-	"go.podman.io/image/v5/types"
 )
 
 // jobPlan is built on the discovery goroutine before any analysis writes to the
@@ -97,7 +95,7 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 		}
 	}
 
-	credentials, err := registryCredentials(reg, job.RegImage.Domain, sublog)
+	provider, err := loadAuth(reg, job.RegImage.Domain, sublog)
 	if err != nil {
 		// A tag-only watch can still skip a known immutable tag using its cached
 		// manifest. runJobs uses the baseline only if the database read succeeded.
@@ -113,7 +111,7 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 	}
 
 	opts := registry.Options{
-		Auth:          credentials,
+		AuthProvider:  provider,
 		Timeout:       *reg.Timeout,
 		InsecureTLS:   *reg.InsecureTLS,
 		UserAgent:     di.meta.UserAgent,
@@ -126,14 +124,16 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 	if plan.clients == nil {
 		plan.clients = make(map[registry.Options]*registry.Client)
 	}
-	job.Registry = plan.clients[opts]
+	key := opts
+	key.AuthProvider = auth.CacheKey(provider)
+	job.Registry = plan.clients[key]
 	if job.Registry == nil {
 		job.Registry, err = registry.New(opts)
 		if err != nil {
 			sublog.Error().Err(err).Msg("Cannot create registry client")
 			return
 		}
-		plan.clients[opts] = job.Registry
+		plan.clients[key] = job.Registry
 	}
 
 	di.addJob(job, plan)
@@ -182,29 +182,31 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 	}
 }
 
-func registryCredentials(reg *model.RegOpt, domain string, logger zerolog.Logger) (types.DockerAuthConfig, error) {
-	if reg.Username == "" && reg.UsernameFile == "" {
-		credentials, err := config.GetCredentials(nil, domain)
-		if err != nil {
-			logger.Warn().Err(err).Msg("Cannot load Docker credentials, continuing anonymously")
+func loadAuth(reg *model.RegOpt, domain string, logger zerolog.Logger) (auth.Provider, error) {
+	var opts auth.StaticOptions
+	switch reg.Auth {
+	case nil:
+		if reg.Username == "" && reg.UsernameFile == "" {
+			docker, err := auth.NewDocker(domain)
+			if err != nil {
+				logger.Warn().Err(err).Msg("Cannot load Docker credentials, continuing anonymously")
+				return auth.Docker{}, nil
+			}
+			return docker, nil
 		}
-		return credentials, nil
+		// TODO: Remove top-level credential support in a future release.
+		opts = auth.StaticOptions{
+			Username: reg.Username, UsernameFile: reg.UsernameFile,
+			Password: reg.Password, PasswordFile: reg.PasswordFile,
+		}
+	default:
+		opts = *reg.Auth.Static
 	}
-	username, err := secret.GetSecret(reg.Username, reg.UsernameFile)
+	provider, err := auth.NewStatic(opts)
 	if err != nil {
-		return types.DockerAuthConfig{}, errors.Wrap(err, "read registry username")
+		return nil, err
 	}
-	if username == "" {
-		return types.DockerAuthConfig{}, errors.New("registry username is empty")
-	}
-	password, err := secret.GetSecret(reg.Password, reg.PasswordFile)
-	if err != nil {
-		return types.DockerAuthConfig{}, errors.Wrap(err, "read registry password")
-	}
-	if password == "" {
-		return types.DockerAuthConfig{}, errors.New("registry password is empty")
-	}
-	return types.DockerAuthConfig{Username: username, Password: password}, nil
+	return provider, nil
 }
 
 func (plan *jobPlan) selectTags(job model.Job, opts registry.TagsOptions) (*registry.Tags, error) {

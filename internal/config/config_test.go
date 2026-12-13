@@ -11,12 +11,112 @@ import (
 	"github.com/PaulSonOfLars/gotgbot/v2"
 	"github.com/crazy-max/diun/v4/internal/model"
 	"github.com/crazy-max/diun/v4/pkg/registry"
+	"github.com/crazy-max/diun/v4/pkg/registry/auth"
 	"github.com/crazy-max/gonfig/env"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLoadStaticAuth(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "diun.yml")
+	base := "providers:\n  docker: {}\nregopts:\n  - name: registry\n"
+	require.NoError(t, os.WriteFile(filename, []byte(base+"    auth:\n      static:\n        username: user\n        password: password\n"), 0o600))
+	cfg, err := Load(filename)
+	require.NoError(t, err)
+	require.Equal(t, &auth.StaticOptions{Username: "user", Password: "password"}, cfg.RegOpts[0].Auth.Static)
+	t.Run("environment", func(t *testing.T) {
+		t.Setenv("DIUN_REGOPTS_0_NAME", "registry")
+		t.Setenv("DIUN_REGOPTS_0_AUTH_STATIC_USERNAME", "env-user")
+		t.Setenv("DIUN_REGOPTS_0_AUTH_STATIC_PASSWORDFILE", filename)
+		cfg, err := Load(filename)
+		require.NoError(t, err)
+		require.Equal(t, "env-user", cfg.RegOpts[0].Auth.Static.Username)
+		require.Equal(t, filename, cfg.RegOpts[0].Auth.Static.PasswordFile)
+	})
+	t.Run("static username requires a password source", func(t *testing.T) {
+		require.NoError(t, os.WriteFile(filename, []byte(base+"    auth: {static: {username: user}}\n"), 0o600))
+		_, err := Load(filename)
+		require.ErrorContains(t, err, "'Password' failed on the 'required_without' tag")
+	})
+	t.Run("inline credentials still validate file paths", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		for _, fields := range []string{
+			"usernameFile: missing-user",
+			"passwordFile: missing-pass",
+		} {
+			for _, block := range []string{
+				"    auth: {static: {username: user, password: pass, " + fields + "}}\n",
+				"    username: user\n    password: pass\n    " + fields + "\n",
+			} {
+				require.NoError(t, os.WriteFile(filename, []byte(base+block), 0o600))
+				_, err := Load(filename)
+				require.ErrorContains(t, err, "failed on the 'file' tag", block)
+			}
+		}
+	})
+	for _, block := range []string{
+		"    auth: {static: {usernameFile: missing-user, passwordFile: missing-pass}}\n",
+		"    usernameFile: missing-user\n    passwordFile: missing-pass\n",
+	} {
+		require.NoError(t, os.WriteFile(filename, []byte(base+block), 0o600))
+		_, err := Load(filename)
+		require.Error(t, err)
+	}
+	for _, block := range []string{
+		"    auth: {static: {}}\n",
+		"    username: legacy\n    auth: {static: {username: user, password: pass}}\n",
+	} {
+		require.NoError(t, os.WriteFile(filename, []byte(base+block), 0o600))
+		_, err := Load(filename)
+		require.Error(t, err)
+	}
+}
+
+func TestRegOptsEnvironmentReplacesFile(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		fileAuth    string
+		envUsername string
+		wantStatic  bool
+	}{
+		{
+			name:        "legacy environment replaces static file credentials",
+			fileAuth:    "auth: {static: {username: file-user, password: file-pass}}",
+			envUsername: "DIUN_REGOPTS_0_USERNAME",
+		},
+		{
+			name:        "static environment replaces legacy file credentials",
+			fileAuth:    "username: file-user",
+			envUsername: "DIUN_REGOPTS_0_AUTH_STATIC_USERNAME",
+			wantStatic:  true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filename := filepath.Join(t.TempDir(), "diun.yml")
+			contents := "providers: {docker: {}}\nregopts:\n  - name: registry\n    " + tc.fileAuth + "\n  - name: file-only\n"
+			require.NoError(t, os.WriteFile(filename, []byte(contents), 0o600))
+			t.Setenv("DIUN_REGOPTS_0_NAME", "registry")
+			t.Setenv(tc.envUsername, "env-user")
+			if tc.wantStatic {
+				t.Setenv("DIUN_REGOPTS_0_AUTH_STATIC_PASSWORD", "env-pass")
+			}
+			cfg, err := Load(filename)
+			require.NoError(t, err)
+			require.Len(t, cfg.RegOpts, 1)
+			reg := cfg.RegOpts[0]
+			require.Equal(t, "registry", reg.Name)
+			if tc.wantStatic {
+				require.Equal(t, &model.RegistryAuth{Static: &auth.StaticOptions{Username: "env-user", Password: "env-pass"}}, reg.Auth)
+				require.Empty(t, reg.Username)
+			} else {
+				require.Nil(t, reg.Auth)
+				require.Equal(t, "env-user", reg.Username)
+			}
+		})
+	}
+}
 
 func TestLoadAssumeImmutableTags(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "diun.yml")
@@ -763,6 +863,33 @@ for <code>{{ .Entry.Manifest.Platform }}</code> platform.
 			assert.Equal(t, tt.expected, cfg)
 		})
 	}
+}
+
+func TestLegacyRegistryCredentialWarnings(t *testing.T) {
+	var output bytes.Buffer
+	previous := log.Logger
+	log.Logger = zerolog.New(&output).Level(zerolog.WarnLevel)
+	t.Cleanup(func() { log.Logger = previous })
+
+	filename := filepath.Join(t.TempDir(), "diun.yml")
+	require.NoError(t, os.WriteFile(filename, []byte(`providers: {docker: {}}
+regopts:
+  - {name: inline, password: unused}
+  - {name: file, passwordFile: ./fixtures/run_secrets_password}
+  - {name: login, username: user, password: pass}
+  - {name: discovery}
+`), 0o600))
+	_, err := Load(filename)
+	require.NoError(t, err)
+
+	warnings := strings.Split(strings.TrimSpace(output.String()), "\n")
+	require.Len(t, warnings, 3)
+	for i, name := range []string{"inline", "file"} {
+		require.Contains(t, warnings[i], `"regopt":"`+name+`"`)
+		require.Contains(t, warnings[i], "remove them and leave auth unset")
+	}
+	require.Contains(t, warnings[2], `"regopt":"login"`)
+	require.Contains(t, warnings[2], "use auth.static instead")
 }
 
 func TestWatchRepoDeprecationWarning(t *testing.T) {
