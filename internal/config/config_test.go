@@ -30,6 +30,18 @@ func TestLoadAssumeImmutableTags(t *testing.T) {
 	require.Equal(t, new(false), cfg.Defaults.AssumeImmutableTags)
 }
 
+func TestLoadMaxTags(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "diun.yml")
+	require.NoError(t, os.WriteFile(filename, []byte("providers:\n  docker: {}\ndefaults:\n  maxTags: 10\n"), 0o600))
+	cfg, err := Load(filename)
+	require.NoError(t, err)
+	require.Equal(t, new(10), cfg.Defaults.MaxTags)
+	t.Setenv("DIUN_DEFAULTS_MAXTAGS", "0")
+	cfg, err = Load(filename)
+	require.NoError(t, err)
+	require.Equal(t, new(0), cfg.Defaults.MaxTags)
+}
+
 func TestLoadNtfyHeadersFromEnv(t *testing.T) {
 	t.Setenv("DIUN_NOTIF_NTFY_TOPIC", "diun")
 	t.Setenv("DIUN_NOTIF_NTFY_HEADERS_P-ACCESS-TOKEN-ID", "proxy-id")
@@ -150,7 +162,7 @@ func TestLoadFile(t *testing.T) {
 				},
 				Defaults: &model.Defaults{
 					NotifyOn: []model.NotifyOn{model.NotifyOnNew},
-					MaxTags:  5,
+					MaxTags:  new(5),
 					SortTags: registry.SortTagReverse,
 				},
 				Metrics: (&model.Metrics{}).GetDefaults(),

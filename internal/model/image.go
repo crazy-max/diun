@@ -15,7 +15,7 @@ type Image struct {
 	WatchMode           registry.WatchMode `yaml:"watch_mode,omitempty" json:",omitempty"`
 	WatchRepo           *bool              `yaml:"watch_repo,omitempty" json:",omitempty"` // Deprecated: use WatchMode instead.
 	NotifyOn            []NotifyOn         `yaml:"notify_on,omitempty" json:",omitempty"`
-	MaxTags             int                `yaml:"max_tags,omitempty" json:",omitempty"`
+	MaxTags             *int               `yaml:"max_tags,omitempty" json:",omitempty"`
 	SortTags            registry.SortTag   `yaml:"sort_tags,omitempty" json:",omitempty"`
 	IncludeTags         []string           `yaml:"include_tags,omitempty" json:",omitempty"`
 	ExcludeTags         []string           `yaml:"exclude_tags,omitempty" json:",omitempty"`

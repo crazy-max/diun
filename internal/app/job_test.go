@@ -920,14 +920,14 @@ func TestSharedAnalysisTagExpansion(t *testing.T) {
 				RegOpt:    "local",
 				WatchMode: registry.WatchModeAll,
 				SortTags:  registry.SortTagReverse,
-				MaxTags:   1,
+				MaxTags:   new(1),
 			},
 			{
 				Name:      name + "1.0.0",
 				RegOpt:    "local",
 				WatchMode: registry.WatchModeSemver,
 				SortTags:  registry.SortTagLexicographical,
-				MaxTags:   1,
+				MaxTags:   new(1),
 			},
 			{
 				Name:      name + "3.0.0",

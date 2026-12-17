@@ -126,9 +126,11 @@ func validateImage(image string, metadata, labels map[string]string, watchByDef 
 			}
 			img.SortTags = sortTags
 		case key == "diun.max_tags":
-			if img.MaxTags, err = strconv.Atoi(value); err != nil {
+			maxTags, err := strconv.Atoi(value)
+			if err != nil {
 				return img, errors.Wrapf(err, "cannot parse %q value of label %s", value, key)
 			}
+			img.MaxTags = new(maxTags)
 		case key == "diun.include_tags":
 			img.IncludeTags = strings.Split(value, ";")
 		case key == "diun.exclude_tags":
