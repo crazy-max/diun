@@ -557,7 +557,7 @@ func TestRegistryTagDiscovery(t *testing.T) {
 			image.WatchMode = tt.mode
 			image.IncludeTags = tt.include
 			image.ExcludeTags = tt.exclude
-			image.MaxTags = tt.max
+			image.MaxTags = new(tt.max)
 			image.SortTags = registry.SortTagSemver
 			reports, saved := f.scan(t, image)
 			require.Empty(t, reports)

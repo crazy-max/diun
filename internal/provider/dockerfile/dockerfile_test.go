@@ -34,7 +34,7 @@ FROM scratch
 	assert.Equal(t, model.Image{
 		Name:        "alpine:3.19",
 		WatchMode:   registry.WatchModeTag,
-		MaxTags:     5,
+		MaxTags:     new(5),
 		SortTags:    registry.SortTagSemver,
 		IncludeTags: []string{"^3\\."},
 		Metadata: map[string]string{

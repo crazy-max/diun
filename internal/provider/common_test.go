@@ -518,7 +518,7 @@ func TestValidateImage(t *testing.T) {
 			expectedImage: model.Image{
 				Name:      "myimg",
 				WatchMode: registry.WatchModeTag,
-				MaxTags:   10,
+				MaxTags:   new(10),
 			},
 			expectedErr: nil,
 		},
@@ -554,12 +554,12 @@ func TestValidateImage(t *testing.T) {
 			watchByDef: true,
 			labels:     map[string]string{},
 			defaults: &model.Defaults{
-				MaxTags: 10,
+				MaxTags: new(10),
 			},
 			expectedImage: model.Image{
 				Name:      "myimg",
 				WatchMode: registry.WatchModeTag,
-				MaxTags:   10,
+				MaxTags:   new(10),
 			},
 			expectedErr: nil,
 		},
@@ -571,12 +571,29 @@ func TestValidateImage(t *testing.T) {
 				"diun.max_tags": "11",
 			},
 			defaults: &model.Defaults{
-				MaxTags: 10,
+				MaxTags: new(10),
 			},
 			expectedImage: model.Image{
 				Name:      "myimg",
 				WatchMode: registry.WatchModeTag,
-				MaxTags:   11,
+				MaxTags:   new(11),
+			},
+			expectedErr: nil,
+		},
+		{
+			name:       "Override default max_tags with zero",
+			image:      "myimg",
+			watchByDef: true,
+			labels: map[string]string{
+				"diun.max_tags": "0",
+			},
+			defaults: &model.Defaults{
+				MaxTags: new(10),
+			},
+			expectedImage: model.Image{
+				Name:      "myimg",
+				WatchMode: registry.WatchModeTag,
+				MaxTags:   new(0),
 			},
 			expectedErr: nil,
 		},

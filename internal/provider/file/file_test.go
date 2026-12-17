@@ -19,7 +19,7 @@ var (
 	defaults = model.Defaults{
 		NotifyOn: model.NotifyOnDefaults,
 		SortTags: registry.SortTagReverse,
-		MaxTags:  25,
+		MaxTags:  new(25),
 		IncludeTags: []string{
 			`^(0|[1-9]\d*)\..*`,
 		},
@@ -36,7 +36,7 @@ var (
 				RegOpt:    "bintrayoptions",
 				NotifyOn:  model.NotifyOnDefaults,
 				SortTags:  registry.SortTagReverse,
-				MaxTags:   25,
+				MaxTags:   new(25),
 				IncludeTags: []string{
 					`^(0|[1-9]\d*)\..*`,
 				},
@@ -55,7 +55,7 @@ var (
 					model.NotifyOnNew,
 				},
 				SortTags: registry.SortTagLexicographical,
-				MaxTags:  50,
+				MaxTags:  new(50),
 				IncludeTags: []string{
 					`^(0|[1-9]\d*)\..*`,
 				},
@@ -74,7 +74,7 @@ var (
 				RegOpt:    "myregistry",
 				NotifyOn:  model.NotifyOnDefaults,
 				SortTags:  registry.SortTagReverse,
-				MaxTags:   25,
+				MaxTags:   new(25),
 				IncludeTags: []string{
 					`^(0|[1-9]\d*)\..*`,
 				},
@@ -91,7 +91,7 @@ var (
 				WatchRepo: new(true),
 				NotifyOn:  model.NotifyOnDefaults,
 				SortTags:  registry.SortTagSemver,
-				MaxTags:   25,
+				MaxTags:   new(25),
 				IncludeTags: []string{
 					`^1\.2\..*`,
 				},
@@ -107,7 +107,7 @@ var (
 				WatchMode: registry.WatchModeAll,
 				WatchRepo: new(true),
 				NotifyOn:  model.NotifyOnDefaults,
-				MaxTags:   10,
+				MaxTags:   new(10),
 				SortTags:  registry.SortTagReverse,
 				IncludeTags: []string{
 					`^(0|[1-9]\d*)\..*`,
@@ -125,7 +125,7 @@ var (
 				WatchRepo: new(true),
 				NotifyOn:  model.NotifyOnDefaults,
 				SortTags:  registry.SortTagDefault,
-				MaxTags:   25,
+				MaxTags:   new(25),
 				IncludeTags: []string{
 					`^(0|[1-9]\d*)\..*`,
 				},
@@ -147,7 +147,7 @@ var (
 					Arch:    "arm64",
 					Variant: "v8",
 				},
-				MaxTags: 25,
+				MaxTags: new(25),
 				IncludeTags: []string{
 					`^(0|[1-9]\d*)\..*`,
 				},
@@ -163,7 +163,7 @@ var (
 				WatchMode: registry.WatchModeTag,
 				NotifyOn:  model.NotifyOnDefaults,
 				SortTags:  registry.SortTagReverse,
-				MaxTags:   25,
+				MaxTags:   new(25),
 				IncludeTags: []string{
 					`^(0|[1-9]\d*)\..*`,
 				},
@@ -179,7 +179,7 @@ var (
 				WatchMode: registry.WatchModeTag,
 				NotifyOn:  model.NotifyOnDefaults,
 				SortTags:  registry.SortTagReverse,
-				MaxTags:   25,
+				MaxTags:   new(25),
 				IncludeTags: []string{
 					`^(0|[1-9]\d*)\..*`,
 				},
@@ -196,7 +196,7 @@ var (
 				WatchRepo: new(true),
 				NotifyOn:  model.NotifyOnDefaults,
 				SortTags:  registry.SortTagReverse,
-				MaxTags:   25,
+				MaxTags:   new(25),
 				IncludeTags: []string{
 					`^1\..*`,
 				},
@@ -214,7 +214,7 @@ var (
 				WatchMode: registry.WatchModeTag,
 				NotifyOn:  model.NotifyOnDefaults,
 				SortTags:  registry.SortTagReverse,
-				MaxTags:   25,
+				MaxTags:   new(25),
 				IncludeTags: []string{
 					`^(0|[1-9]\d*)\..*`,
 				},
@@ -230,7 +230,7 @@ var (
 				WatchMode: registry.WatchModeTag,
 				NotifyOn:  model.NotifyOnDefaults,
 				SortTags:  registry.SortTagReverse,
-				MaxTags:   25,
+				MaxTags:   new(25),
 				IncludeTags: []string{
 					`^(0|[1-9]\d*)\..*`,
 				},
@@ -249,7 +249,7 @@ var (
 				NotifyOn:  model.NotifyOnDefaults,
 				SortTags:  registry.SortTagReverse,
 				HubLink:   "https://fleet.linuxserver.io/image?name=linuxserver/heimdall",
-				MaxTags:   25,
+				MaxTags:   new(25),
 				IncludeTags: []string{
 					`^(0|[1-9]\d*)\..*`,
 				},
@@ -423,6 +423,22 @@ func TestListJobAssumeImmutableTags(t *testing.T) {
 		require.Equal(t, inherited, jobs[0].Image.AssumeImmutableTags)
 		require.Equal(t, new(false), jobs[1].Image.AssumeImmutableTags)
 		require.Equal(t, new(true), jobs[2].Image.AssumeImmutableTags)
+	}
+}
+
+func TestListJobMaxTags(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "images.yml")
+	require.NoError(t, os.WriteFile(filename, []byte("- name: alpine\n- name: busybox\n  max_tags: 0\n- name: ubuntu\n  max_tags: 5\n"), 0o600))
+	for _, inherited := range []*int{nil, new(0), new(25)} {
+		imageDefaults := model.Defaults{
+			SortTags: registry.SortTagReverse,
+			MaxTags:  inherited,
+		}
+		jobs := New(&model.PrdFile{Filename: filename}, &imageDefaults).ListJob()
+		require.Len(t, jobs, 3)
+		require.Equal(t, inherited, jobs[0].Image.MaxTags)
+		require.Equal(t, new(0), jobs[1].Image.MaxTags)
+		require.Equal(t, new(5), jobs[2].Image.MaxTags)
 	}
 }
 

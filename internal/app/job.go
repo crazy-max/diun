@@ -142,10 +142,15 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 		return
 	}
 
+	var maxTags int
+	if job.Image.MaxTags != nil {
+		maxTags = *job.Image.MaxTags
+	}
+
 	tags, err := plan.selectTags(job, registry.TagsOptions{
 		WatchMode: job.Image.WatchMode,
 		Image:     job.RegImage,
-		Max:       job.Image.MaxTags,
+		Max:       maxTags,
 		Sort:      job.Image.SortTags,
 		Include:   job.Image.IncludeTags,
 		Exclude:   job.Image.ExcludeTags,
@@ -158,7 +163,7 @@ func (di *Diun) createJob(job model.Job, plan *jobPlan) {
 	log.Debug().Str("image", job.RegImage.String()).Msgf("%d tag(s) found in repository. %d will be analyzed (%d max, %d not included, %d excluded, %d artifact tags, %d outside watch mode).",
 		tags.Total,
 		len(tags.List),
-		job.Image.MaxTags,
+		maxTags,
 		tags.NotIncluded,
 		tags.Excluded,
 		tags.Artifacts,

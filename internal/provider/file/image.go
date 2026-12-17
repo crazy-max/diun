@@ -92,7 +92,7 @@ func (c *Client) listFileImage() []model.Image {
 			}
 
 			// Set default MaxTags
-			if item.MaxTags == 0 {
+			if item.MaxTags == nil {
 				item.MaxTags = c.defaults.MaxTags
 			}
 
