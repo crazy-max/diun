@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/crazy-max/diun/v4/internal/httputil"
 	"github.com/crazy-max/diun/v4/internal/model"
@@ -55,8 +56,13 @@ func (c *Client) Send(entry model.NotifEntry) error {
 		return err
 	}
 
-	icon := c.cfg.Icon
-	if icon == "" {
+	iconRender, err := message.RenderTemplate("icon", c.cfg.Icon)
+	if err != nil {
+		return err
+	}
+	icon := string(iconRender)
+	// text/template prints "<no value>" for a missing metadata key
+	if icon == "" || strings.Contains(icon, "<no value>") {
 		icon = c.meta.Logo
 	}
 
