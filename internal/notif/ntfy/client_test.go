@@ -100,6 +100,30 @@ func TestSendSetsIcon(t *testing.T) {
 			metaLogo: "https://example.com/logo.png",
 			wantIcon: "https://example.com/logo.png",
 		},
+		{
+			name:     "templated icon",
+			icon:     "{{ .Entry.Metadata.icon }}",
+			metaLogo: "https://example.com/logo.png",
+			wantIcon: "https://example.com/alpine.png",
+		},
+		{
+			name:     "missing metadata falls back to meta logo",
+			icon:     "{{ .Entry.Metadata.missing }}",
+			metaLogo: "https://example.com/logo.png",
+			wantIcon: "https://example.com/logo.png",
+		},
+		{
+			name:     "missing metadata in part of the URL falls back to meta logo",
+			icon:     "https://example.com/{{ .Entry.Metadata.missing }}.png",
+			metaLogo: "https://example.com/logo.png",
+			wantIcon: "https://example.com/logo.png",
+		},
+		{
+			name:     "empty metadata falls back to meta logo",
+			icon:     "{{ .Entry.Metadata.empty }}",
+			metaLogo: "https://example.com/logo.png",
+			wantIcon: "https://example.com/logo.png",
+		},
 	}
 
 	for _, tt := range tests {
@@ -151,6 +175,8 @@ func TestSendSetsIcon(t *testing.T) {
 				Image:    image,
 				Metadata: map[string]string{
 					"stack": "alpine",
+					"icon":  "https://example.com/alpine.png",
+					"empty": "",
 				},
 			})
 			require.NoError(t, err)
@@ -165,4 +191,15 @@ func TestSendSetsIcon(t *testing.T) {
 			require.True(t, gotPayload.Markdown)
 		})
 	}
+}
+
+func TestSendInvalidIconTemplate(t *testing.T) {
+	image, err := registry.ParseImage(registry.ParseImageOptions{Name: "alpine:latest"})
+	require.NoError(t, err)
+
+	cfg := (&model.NotifNtfy{}).GetDefaults()
+	cfg.Icon = "{{ .Entry.Metadata.icon"
+
+	err = New(cfg, model.Meta{}).Send(model.NotifEntry{Image: image})
+	require.ErrorContains(t, err, "cannot parse icon template")
 }

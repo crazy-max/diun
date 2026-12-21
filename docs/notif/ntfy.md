@@ -32,7 +32,7 @@ Notifications can be sent using a [ntfy](https://ntfy.sh/) instance.
 | `topic`             |                                     | Ntfy topic                                                                                                                    |
 | `priority`          | 3                                   | The priority of the message                                                                                                   |
 | `tags`              | `["package"]`                       | Emoji to go in your notiication                                                                                               |
-| `icon`              | Diun logo                           | URL to use as notification icon                                                                                               |
+| `icon`              | Diun logo                           | URL to use as notification icon. Supports notification templates. The Diun logo is used if a template value is missing        |
 | `click`             |                                     | [URL to open](https://docs.ntfy.sh/publish/#click-action) when the notification is clicked. Supports notification templates   |
 | `timeout`           | `10s`                               | Timeout specifies a time limit for the request to be made                                                                     |
 | `proxy`             |                                     | HTTP proxy URL to use for requests                                                                                            |
