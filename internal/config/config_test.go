@@ -977,3 +977,33 @@ func TestValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadWxPusher(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("SPT_fixture"), 0o600))
+	for _, source := range []string{"file", "env"} {
+		t.Run(source, func(t *testing.T) {
+			filename := filepath.Join(t.TempDir(), "diun.yml")
+			contents := "providers:\n  docker: {}\n"
+			if source == "file" {
+				contents += "notif:\n  wxpusher:\n    tokenFile: '" + tokenFile + "'\n"
+			} else {
+				t.Setenv("DIUN_NOTIF_WXPUSHER_TOKENFILE", tokenFile)
+				t.Setenv("DIUN_NOTIF_WXPUSHER_TEMPLATEBODY", "My event")
+			}
+			require.NoError(t, os.WriteFile(filename, []byte(contents), 0o600))
+			t.Setenv("DIUN_DB_PATH", filepath.Join(t.TempDir(), "diun.db"))
+			cfg, err := Load(filename)
+			require.NoError(t, err)
+			require.NotNil(t, cfg.Notif)
+			require.NotNil(t, cfg.Notif.WxPusher)
+			assert.Equal(t, tokenFile, cfg.Notif.WxPusher.TokenFile)
+			assert.Equal(t, new(10*time.Second), cfg.Notif.WxPusher.Timeout)
+			if source == "env" {
+				assert.Equal(t, "My event", cfg.Notif.WxPusher.TemplateBody)
+			} else {
+				assert.Equal(t, "Diun image event: {{ .Entry.Status }}", cfg.Notif.WxPusher.TemplateBody)
+			}
+		})
+	}
+}

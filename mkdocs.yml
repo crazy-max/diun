@@ -148,6 +148,7 @@ nav:
     - Teams: notif/teams.md
     - Telegram: notif/telegram.md
     - Webhook: notif/webhook.md
+    - WxPusher: notif/wxpusher.md
   - Providers:
     - Docker: providers/docker.md
     - Containerd: providers/containerd.md

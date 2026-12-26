@@ -291,6 +291,7 @@ Can be transposed to:
     * [teams](../notif/teams.md)
     * [telegram](../notif/telegram.md)
     * [webhook](../notif/webhook.md)
+    * [wxpusher](../notif/wxpusher.md)
 * [regopts](regopts.md)
 * providers
     * [docker](../providers/docker.md)

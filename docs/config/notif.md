@@ -17,3 +17,4 @@
 * [`teams`](../notif/teams.md)
 * [`telegram`](../notif/telegram.md)
 * [`webhook`](../notif/webhook.md)
+* [`wxpusher`](../notif/wxpusher.md)
