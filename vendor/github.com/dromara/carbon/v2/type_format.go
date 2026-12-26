@@ -1,7 +1,6 @@
 package carbon
 
 import (
-	"bytes"
 	"database/sql/driver"
 )
 
@@ -20,7 +19,7 @@ func NewFormatType[T FormatTyper](c *Carbon) *FormatType[T] {
 // Scan implements "driver.Scanner" interface for FormatType generic struct.
 func (t *FormatType[T]) Scan(src any) error {
 	var c *Carbon
-	switch v := src.(type) {
+	switch v := scanSource(src).(type) {
 	case nil:
 		t.Carbon = nil
 		return nil
@@ -30,8 +29,6 @@ func (t *FormatType[T]) Scan(src any) error {
 		c = Parse(v)
 	case StdTime:
 		c = CreateFromStdTime(v)
-	case *StdTime:
-		c = CreateFromStdTime(*v)
 	default:
 		return ErrFailedScan(v)
 	}
@@ -58,18 +55,17 @@ func (t FormatType[T]) MarshalJSON() ([]byte, error) {
 	if t.HasError() {
 		return []byte(`null`), t.Error
 	}
-	v := t.Format(t.getFormat())
-	b := make([]byte, 0, len(v)+2)
-	b = append(b, '"')
-	b = append(b, v...)
-	b = append(b, '"')
-	return b, nil
+	return marshalJSON(t.Format(t.getFormat()))
 }
 
 // UnmarshalJSON implements "json.Unmarshaler" interface for FormatType generic struct.
 func (t *FormatType[T]) UnmarshalJSON(src []byte) error {
-	v := string(bytes.Trim(src, `"`))
+	v, err := unmarshalJSON(src)
+	if err != nil {
+		return err
+	}
 	if v == "" || v == "null" {
+		t.Carbon = nil
 		return nil
 	}
 	*t = *NewFormatType[T](ParseByFormat(v, t.getFormat()))

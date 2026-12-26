@@ -247,10 +247,7 @@ func (c *Carbon) IsPast() bool {
 
 // IsYesterday reports whether it is yesterday.
 func (c *Carbon) IsYesterday() bool {
-	if c.IsInvalid() {
-		return false
-	}
-	return c.ToDateString() == Yesterday().SetLocation(c.loc).ToDateString()
+	return c.isRelativeDay(-1)
 }
 
 // IsToday reports whether it is today.
@@ -263,10 +260,7 @@ func (c *Carbon) IsToday() bool {
 
 // IsTomorrow reports whether it is tomorrow.
 func (c *Carbon) IsTomorrow() bool {
-	if c.IsInvalid() {
-		return false
-	}
-	return c.ToDateString() == Tomorrow().SetLocation(c.loc).ToDateString()
+	return c.isRelativeDay(1)
 }
 
 // IsSameCentury reports whether it is same century.
@@ -488,11 +482,11 @@ func (c *Carbon) BetweenIncludedStart(start *Carbon, end *Carbon) bool {
 	if start.Gt(end) {
 		return false
 	}
-	if c.IsZero() && start.IsZero() {
-		return true
-	}
 	if c.IsInvalid() || start.IsInvalid() || end.IsInvalid() {
 		return false
+	}
+	if c.IsZero() && start.IsZero() {
+		return true
 	}
 	if c.Gte(start) && c.Lt(end) {
 		return true
@@ -505,11 +499,11 @@ func (c *Carbon) BetweenIncludedEnd(start *Carbon, end *Carbon) bool {
 	if start.Gt(end) {
 		return false
 	}
-	if c.IsZero() && end.IsZero() {
-		return true
-	}
 	if c.IsInvalid() || start.IsInvalid() || end.IsInvalid() {
 		return false
+	}
+	if c.IsZero() && end.IsZero() {
+		return true
 	}
 	if c.Gt(start) && c.Lte(end) {
 		return true
@@ -522,16 +516,30 @@ func (c *Carbon) BetweenIncludedBoth(start *Carbon, end *Carbon) bool {
 	if start.Gt(end) {
 		return false
 	}
-	if (c.IsZero() && start.IsZero()) || (c.IsZero() && end.IsZero()) {
-		return true
-	}
 	if c.IsInvalid() || start.IsInvalid() || end.IsInvalid() {
 		return false
+	}
+	if (c.IsZero() && start.IsZero()) || (c.IsZero() && end.IsZero()) {
+		return true
 	}
 	if c.Gte(start) && c.Lte(end) {
 		return true
 	}
 	return false
+}
+
+// isRelativeDay compares c with today's date plus days in c's location.
+func (c *Carbon) isRelativeDay(days int) bool {
+	if c.IsInvalid() {
+		return false
+	}
+	now := Now().SetLocation(c.loc)
+	if now.IsInvalid() {
+		return false
+	}
+	// Shift the local date in UTC so a skipped hour cannot change the target day.
+	target := wallClock(now.StdTime()).AddDate(0, 0, days)
+	return c.ToDateString() == target.Format(DateLayout)
 }
 
 // isMonth reports whether the current month matches the given month.
@@ -549,7 +557,10 @@ func (c *Carbon) isMonth(month time.Month) bool {
 func (c *Carbon) startOfWeekDate() (int, time.Month, int) {
 	stdTime := c.StdTime()
 	offset := (DaysPerWeek + int(stdTime.Weekday()) - int(c.WeekStartsAt())) % DaysPerWeek
-	return stdTime.AddDate(0, 0, -offset).Date()
+	// step back on the calendar date, not the clock: going back whole days
+	// from a clock time that does not exist on the target day lands a day early
+	year, month, day := stdTime.Date()
+	return time.Date(year, month, day-offset, MinHour, MinMinute, MinSecond, MinNanosecond, time.UTC).Date()
 }
 
 // isWeekday reports whether the current weekday matches the given weekday.

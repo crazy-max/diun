@@ -118,7 +118,7 @@ func (lang *Language) SetLocale(locale string) *Language {
 	entry.once.Do(func() {
 		bs, err := fs.ReadFile(fileName)
 		if err != nil {
-			entry.err = fmt.Errorf("%w: %w", ErrNotExistLocale(fileName), err)
+			entry.err = fmt.Errorf("%v: %w", ErrNotExistLocale(fileName), err)
 			return
 		}
 
@@ -171,6 +171,89 @@ func (lang *Language) SetResources(resources map[string]string) *Language {
 	return lang
 }
 
+// returns the resource key of a unit inside the "ago", "from_now", "before" or "after" phrase.
+// Languages whose nouns take another case in only some of the phrases, such as German
+// "vor 3 Tagen" next to "3 Tage davor", can add "<unit>_<phrase>"; those whose nouns take
+// another case in all of them, such as Russian "1 неделю назад", can add "<unit>_relative";
+// the others fall back to "<unit>".
+func (lang *Language) relativeKey(unit, phrase string) string {
+	if lang == nil {
+		return unit
+	}
+	lang.rw.RLock()
+	defer lang.rw.RUnlock()
+	if _, exists := lang.resources[unit+"_"+phrase]; exists {
+		return unit + "_" + phrase
+	}
+	if _, exists := lang.resources[unit+"_relative"]; exists {
+		return unit + "_relative"
+	}
+	return unit
+}
+
+// returns the CLDR plural category ("one", "few" or "other") of an integer count for
+// the locales whose forms depend on the last digits of the count, or "" for the others.
+func pluralCategory(locale string, n int64) string {
+	switch locale {
+	case "ru", "uk":
+		if n%10 == 1 && n%100 != 11 {
+			return "one"
+		}
+	case "pl":
+		if n == 1 {
+			return "one"
+		}
+	case "ar":
+		// "two" for 2, "few" for 3-10 (mod 100), "many" for 11-99 (mod 100), else "other"
+		switch r := n % 100; {
+		case n == 2:
+			return "two"
+		case r >= 3 && r <= 10:
+			return "few"
+		case r >= 11:
+			return "many"
+		}
+		return "other"
+	default:
+		return ""
+	}
+	if n%10 >= 2 && n%10 <= 4 && (n%100 < 12 || n%100 > 14) {
+		return "few"
+	}
+	return "other"
+}
+
+// picks the form of a "1 x|2 xs|3 xs|4 xs|%d xs" resource for a plural category: the first
+// form for "one", the second one for "few" and the last one for "other". The Arabic resources
+// hold the five forms "one|two|few|many|other". The forms may start with a literal count,
+// which is replaced by the actual one.
+func translatePlural(locale string, slice []string, category, str string) string {
+	form := slice[len(slice)-1]
+	switch {
+	case category == "one":
+		form = slice[0]
+	case locale == "ar" && len(slice) == 5:
+		switch category {
+		case "two":
+			form = slice[1]
+		case "few":
+			form = slice[2]
+		case "many":
+			form = slice[3]
+		}
+	case category == "few":
+		form = slice[1]
+	}
+	if strings.Contains(form, "%d") {
+		return strings.Replace(form, "%d", str, 1)
+	}
+	form = strings.TrimLeft(form, "0123456789")
+	if !strings.HasPrefix(form, " ") {
+		form = " " + form
+	}
+	return str + form
+}
+
 // returns a translated string.
 func (lang *Language) translate(unit string, value int64) string {
 	if lang == nil || lang.resources == nil {
@@ -178,14 +261,14 @@ func (lang *Language) translate(unit string, value int64) string {
 	}
 
 	lang.rw.RLock()
-	resources := lang.resources
+	resources, locale := lang.resources, lang.locale
 	lang.rw.RUnlock()
 
 	// If resources is empty, set default locale and retry
 	if len(resources) == 0 {
 		lang.SetLocale(DefaultLocale)
 		lang.rw.RLock()
-		resources = lang.resources
+		resources, locale = lang.resources, lang.locale
 		lang.rw.RUnlock()
 	}
 	if len(resources) == 0 {
@@ -200,6 +283,9 @@ func (lang *Language) translate(unit string, value int64) string {
 	str := strconv.FormatInt(value, 10)
 	if len(slice) == 1 {
 		return strings.Replace(slice[0], "%d", str, 1)
+	}
+	if category := pluralCategory(locale, number); number > 1 && category != "" {
+		return translatePlural(locale, slice, category, str)
 	}
 	if int64(len(slice)) <= number {
 		return strings.Replace(slice[len(slice)-1], "%d", str, 1)
