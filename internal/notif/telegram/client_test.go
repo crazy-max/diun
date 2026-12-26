@@ -111,6 +111,90 @@ func TestSendStopsAfterTelegramRateLimitAttempts(t *testing.T) {
 	assert.Equal(t, telegramMaxRateLimitAttempts, sendCount)
 }
 
+func TestSendDefaultTemplateImageNames(t *testing.T) {
+	tests := []struct {
+		name  string
+		image string
+	}{
+		{name: "hub link", image: "docker.io/prom/node_exporter:latest"},
+		{name: "no hub link, one underscore", image: "registry.example.com/my_app:latest"},
+		{name: "no hub link, two underscores", image: "registry.example.com/my_web_app:latest"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotText string
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				result := map[string]any{"id": 123, "is_bot": true, "first_name": "Diun"}
+				if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+					visible, err := parseLegacyMarkdown(r.FormValue("text"))
+					if err != nil {
+						_ = writeTelegramResponse(w, http.StatusBadRequest, map[string]any{
+							"ok":          false,
+							"error_code":  http.StatusBadRequest,
+							"description": "Bad Request: can't parse entities: " + err.Error(),
+						})
+						return
+					}
+					gotText = visible
+					result = map[string]any{}
+				}
+				_ = writeTelegramResponse(w, http.StatusOK, map[string]any{"ok": true, "result": result})
+			}))
+			defer ts.Close()
+
+			image, err := registry.ParseImage(registry.ParseImageOptions{Name: tt.image})
+			require.NoError(t, err)
+			entry := testEntry(t)
+			entry.Image = image
+
+			client := newTestClient(ts.URL)
+			client.cfg.TemplateBody = model.NotifTelegramDefaultTemplateBody
+
+			require.NoError(t, client.Send(entry))
+			assert.Contains(t, gotText, "Docker tag "+tt.image+" which you subscribed to")
+		})
+	}
+}
+
+// parseLegacyMarkdown returns the text Telegram would display with the legacy
+// Markdown parse mode. See https://core.telegram.org/bots/api#markdown-style
+// Entities cannot be nested and nothing is escaped inside them.
+func parseLegacyMarkdown(text string) (string, error) {
+	var out strings.Builder
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c == '\\' && i+1 < len(text) && strings.IndexByte("_*`[", text[i+1]) >= 0 {
+			i++
+			out.WriteByte(text[i])
+			continue
+		}
+		if strings.IndexByte("_*`[", c) < 0 {
+			out.WriteByte(c)
+			continue
+		}
+		closing := c
+		if c == '[' {
+			closing = ']'
+		}
+		end := strings.IndexByte(text[i+1:], closing)
+		if end < 0 {
+			return "", errors.Errorf("can't find end of the entity starting at byte offset %d", i)
+		}
+		out.WriteString(text[i+1 : i+1+end])
+		i += 1 + end
+		if c == '[' && i+1 < len(text) && text[i+1] == '(' {
+			end = strings.IndexByte(text[i+2:], ')')
+			if end < 0 {
+				return "", errors.Errorf("can't find end of a URL at byte offset %d", i+2)
+			}
+			i += 2 + end
+		}
+	}
+	return out.String(), nil
+}
+
 func TestParseChatIDs(t *testing.T) {
 	tests := []struct {
 		name     string
