@@ -1,13 +1,24 @@
 package carbon
 
 import (
-	"bytes"
 	"database/sql/driver"
 )
 
+// scanSource normalizes *time.Time so each scanner handles a typed nil
+// through the same path as SQL NULL.
+func scanSource(src any) any {
+	if t, ok := src.(*StdTime); ok {
+		if t == nil {
+			return nil
+		}
+		return *t
+	}
+	return src
+}
+
 // Scan implements "driver.Scanner" interface for Carbon struct.
 func (c *Carbon) Scan(src any) error {
-	switch v := src.(type) {
+	switch v := scanSource(src).(type) {
 	case nil:
 		*c = *NewCarbon()
 		return nil
@@ -17,8 +28,6 @@ func (c *Carbon) Scan(src any) error {
 		*c = *Parse(v)
 	case StdTime:
 		*c = *CreateFromStdTime(v)
-	case *StdTime:
-		*c = *CreateFromStdTime(*v)
 	default:
 		return ErrFailedScan(v)
 	}
@@ -44,19 +53,17 @@ func (c Carbon) MarshalJSON() ([]byte, error) {
 	if c.HasError() {
 		return []byte(`null`), c.Error
 	}
-	v := c.Layout(DefaultLayout)
-	b := make([]byte, 0, len(v)+2)
-	b = append(b, '"')
-	b = append(b, v...)
-	b = append(b, '"')
-	return b, nil
+	return marshalJSON(c.Layout(DefaultLayout))
 }
 
 // UnmarshalJSON implements "json.Unmarshaler" interface for Carbon struct.
 func (c *Carbon) UnmarshalJSON(src []byte) error {
-	v := string(bytes.Trim(src, `"`))
+	v, err := unmarshalJSON(src)
+	if err != nil {
+		return err
+	}
 	if v == "" || v == "null" {
-		c.isEmpty = true
+		*c = Carbon{isEmpty: true}
 		return nil
 	}
 	*c = *ParseByLayout(v, DefaultLayout)

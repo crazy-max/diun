@@ -12,18 +12,19 @@ func Parse(value string, timezone ...string) *Carbon {
 	if value == "" {
 		return &Carbon{isEmpty: true}
 	}
-	loc, err := parseTimezone(timezone...)
-	if err != nil {
-		return &Carbon{Error: err}
-	}
 
 	switch value {
 	case "now":
-		return Now().SetLocation(loc)
+		return Now(timezone...)
 	case "yesterday":
-		return Yesterday().SetLocation(loc)
+		return Yesterday(timezone...)
 	case "tomorrow":
-		return Tomorrow().SetLocation(loc)
+		return Tomorrow(timezone...)
+	}
+
+	loc, err := parseTimezone(timezone...)
+	if err != nil {
+		return &Carbon{Error: err}
 	}
 
 	c := NewCarbon().SetLocation(loc)
@@ -56,7 +57,7 @@ func ParseByLayout(value, layout string, timezone ...string) *Carbon {
 
 	tt, err := time.ParseInLocation(layout, value, loc)
 	if err != nil {
-		return &Carbon{Error: fmt.Errorf("%w: %w", ErrMismatchedLayout(value, layout), err)}
+		return &Carbon{Error: fmt.Errorf("%v: %w", ErrMismatchedLayout(value, layout), err)}
 	}
 
 	c := NewCarbon()
@@ -84,7 +85,7 @@ func ParseByFormat(value, format string, timezone ...string) *Carbon {
 	layout := format2layout(format)
 	tt, err := time.ParseInLocation(layout, value, loc)
 	if err != nil {
-		return &Carbon{Error: fmt.Errorf("%w: %w", ErrMismatchedFormat(value, format), err)}
+		return &Carbon{Error: fmt.Errorf("%v: %w", ErrMismatchedFormat(value, format), err)}
 	}
 
 	c := NewCarbon()

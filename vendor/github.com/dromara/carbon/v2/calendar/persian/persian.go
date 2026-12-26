@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/dromara/carbon/v2/calendar"
-	"github.com/dromara/carbon/v2/calendar/julian"
 )
 
 type Locale string
@@ -19,6 +18,11 @@ const (
 )
 
 var (
+	// persianBreaks are the years where the 33-year leap cycle restarts, taken
+	// from Kazimierz Borkowski's algorithm as implemented in jalaali-js. It
+	// covers Persian years -61 to 3177.
+	persianBreaks = []int{-61, 9, 38, 199, 426, 686, 756, 818, 1111, 1181, 1210, 1635, 2060, 2097, 2192, 2262, 2324, 2394, 2456, 3178}
+
 	EnMonths = []string{"Farvardin", "Ordibehesht", "Khordad", "Tir", "Mordad", "Shahrivar", "Mehr", "Aban", "Azar", "Dey", "Bahman", "Esfand"}
 	FaMonths = []string{"فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"}
 
@@ -46,8 +50,7 @@ func FromStdTime(t time.Time) (p *Persian) {
 	if t.IsZero() {
 		return nil
 	}
-	gjdn := int(julian.FromStdTime(time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())).JD(0))
-	year, month, day := jdn2persian(gjdn)
+	year, month, day := jdn2persian(gregorian2jdn(t.Year(), int(t.Month()), t.Day()))
 	return &Persian{year: year, month: month, day: day}
 }
 
@@ -105,12 +108,39 @@ func (p *Persian) Day() int {
 	return p.day
 }
 
+// DaysInMonth gets the total days in the Persian month.
+func (p *Persian) DaysInMonth() int {
+	if !p.IsValid() {
+		return 0
+	}
+	return p.daysInMonth()
+}
+
+// DaysInYear gets the total days in the Persian year.
+func (p *Persian) DaysInYear() int {
+	if !p.IsValid() {
+		return 0
+	}
+	if p.IsLeapYear() {
+		return 366
+	}
+	return 365
+}
+
+// DayOfYear gets the day of the Persian year, starting at 1.
+func (p *Persian) DayOfYear() int {
+	if !p.IsValid() {
+		return 0
+	}
+	return getPersianJdn(p.year, p.month, p.day) - getPersianJdn(p.year, 1, 1) + 1
+}
+
 // String implements the "Stringer" interface for Persian.
 func (p *Persian) String() string {
 	if !p.IsValid() {
 		return ""
 	}
-	return fmt.Sprintf("%04d-%02d-%02d", p.year, p.month, p.day)
+	return formatDate(p.year, p.month, p.day)
 }
 
 // ToMonthString outputs a string in Persian month format like "فروردین".
@@ -159,17 +189,17 @@ func (p *Persian) IsValid() bool {
 	if p.year < 1 || p.year > 9999 || p.month <= 0 || p.month > 12 || p.day <= 0 || p.day > 31 {
 		return false
 	}
-	// Check month-specific day validation
-	if p.month > 6 && p.month <= 11 && p.day > 30 {
-		return false
+	return p.day <= p.daysInMonth()
+}
+
+func (p *Persian) daysInMonth() int {
+	if p.month <= 6 {
+		return 31
 	}
-	if p.month == 12 {
-		// Use IsLeapYear method
-		if (!p.IsLeapYear() && p.day > 29) || (p.IsLeapYear() && p.day > 30) {
-			return false
-		}
+	if p.month <= 11 || p.IsLeapYear() {
+		return 30
 	}
-	return true
+	return 29
 }
 
 // IsLeapYear reports whether the Persian year is a leap year.
@@ -185,11 +215,6 @@ func (p *Persian) IsLeapYear() bool {
 
 // getPersianYear gets the Persian year from Julian Day Number.
 func getPersianYear(jdn int) int {
-	days := jdn - persianEpoch
-	year := 474 + days/365
-	if year < 1 || year > 9999 {
-		return -1
-	}
 	low := 1
 	high := 9999
 	for low <= high {
@@ -210,18 +235,56 @@ func getPersianYear(jdn int) int {
 
 // getPersianJdn gets the Julian day number in the Persian calendar.
 func getPersianJdn(year, month, day int) int {
-	yearOffset := year - 474
-	if yearOffset < 0 {
-		yearOffset--
-	}
-	cycleYear := 474 + (yearOffset % 2820)
 	var monthDays int
 	if month <= 7 {
 		monthDays = (month - 1) * 31
 	} else {
 		monthDays = (month-1)*30 + 6
 	}
+	if year >= 1 && year < persianBreaks[len(persianBreaks)-1] {
+		return nowruzJdn(year) + monthDays + day - 1
+	}
+	yearOffset := year - 474
+	if yearOffset < 0 {
+		yearOffset--
+	}
+	cycleYear := 474 + (yearOffset % 2820)
 	return day + monthDays + (cycleYear*682-110)/2816 + (cycleYear-1)*365 + yearOffset/2820*1029983 + persianEpoch
+}
+
+// nowruzJdn gets the Julian day number of 1 Farvardin with Borkowski's algorithm:
+// leap years follow the 33-year rule between the years in persianBreaks. It is
+// an arithmetic model, not astronomical data. getPersianJdn uses it for years 1
+// to 3177 and keeps the 2820-year formula from 3178 on.
+func nowruzJdn(year int) int {
+	leaps := -14
+	start := persianBreaks[0]
+	jump := 0
+	for _, next := range persianBreaks[1:] {
+		jump = next - start
+		if year < next {
+			break
+		}
+		leaps += jump/33*8 + jump%33/4
+		start = next
+	}
+	n := year - start
+	leaps += n/33*8 + (n%33+3)/4
+	if jump%33 == 4 && jump-n == 4 {
+		leaps++
+	}
+	gYear := year + 621
+	gLeaps := gYear/4 - (gYear/100+1)*3/4 - 150
+	march := 20 + leaps - gLeaps
+	return 1461*(gYear+4800)/4 + 30 - 3*((gYear+4900)/100)/4 + march - 32075
+}
+
+// gregorian2jdn converts a proleptic Gregorian date, the calendar time.Time
+// uses, to its Julian Day Number. It is the inverse of the conversion in
+// ToGregorian, so dates before the 1582 reform round-trip as well.
+func gregorian2jdn(year, month, day int) int {
+	a := (month - 14) / 12
+	return 1461*(year+4800+a)/4 + 367*(month-2-12*a)/12 - 3*((year+4900+a)/100)/4 + day - 32075
 }
 
 // jdn2persian converts Julian Day Number to Persian date (year, month, day).
@@ -235,4 +298,14 @@ func jdn2persian(jdn int) (year, month, day int) {
 	}
 	day = jdn - getPersianJdn(year, month, 1) + 1
 	return
+}
+
+// formatDate formats a valid date as YYYY-MM-DD without fmt.
+func formatDate(year, month, day int) string {
+	b := [10]byte{
+		byte('0' + year/1000), byte('0' + year/100%10), byte('0' + year/10%10), byte('0' + year%10), '-',
+		byte('0' + month/10), byte('0' + month%10), '-',
+		byte('0' + day/10), byte('0' + day%10),
+	}
+	return string(b[:])
 }
