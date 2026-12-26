@@ -17,7 +17,7 @@ func WrapHard(str string, wrapLen int) string {
 	if strings.Contains(str, escapeStartConcealOSI) {
 		return wrapHyperlinks(str, wrapLen, false, false)
 	}
-	str = strings.ReplaceAll(str, "\t", "    ")
+	str = expandTabs(str)
 	sLen := StringWidthWithoutEscSequences(str)
 	if sLen <= wrapLen {
 		return str
@@ -25,7 +25,7 @@ func WrapHard(str string, wrapLen int) string {
 
 	out := &strings.Builder{}
 	out.Grow(sLen + (sLen / wrapLen))
-	for idx, paragraph := range strings.Split(str, "\n\n") {
+	for idx, paragraph := range splitParagraphs(str, "\n\n") {
 		if idx > 0 {
 			out.WriteString("\n\n")
 		}
@@ -48,7 +48,7 @@ func WrapSoft(str string, wrapLen int) string {
 	if strings.Contains(str, escapeStartConcealOSI) {
 		return wrapHyperlinks(str, wrapLen, true, false)
 	}
-	str = strings.ReplaceAll(str, "\t", "    ")
+	str = expandTabs(str)
 	sLen := StringWidthWithoutEscSequences(str)
 	if sLen <= wrapLen {
 		return str
@@ -56,7 +56,7 @@ func WrapSoft(str string, wrapLen int) string {
 
 	out := &strings.Builder{}
 	out.Grow(sLen + (sLen / wrapLen))
-	for idx, paragraph := range strings.Split(str, "\n\n") {
+	for idx, paragraph := range splitParagraphs(str, "\n\n") {
 		if idx > 0 {
 			out.WriteString("\n\n")
 		}
@@ -78,7 +78,7 @@ func WrapText(str string, wrapLen int) string {
 	if strings.Contains(str, escapeStartConcealOSI) {
 		return wrapHyperlinks(str, wrapLen, false, true)
 	}
-	str = strings.ReplaceAll(str, "\t", "    ")
+	str = expandTabs(str)
 	sLen := StringWidthWithoutEscSequences(str)
 	if sLen <= wrapLen {
 		return str
@@ -86,7 +86,7 @@ func WrapText(str string, wrapLen int) string {
 
 	out := &strings.Builder{}
 	out.Grow(sLen + (sLen / wrapLen))
-	for idx, line := range strings.Split(str, "\n") {
+	for idx, line := range splitParagraphs(str, "\n") {
 		if idx > 0 {
 			out.WriteString("\n")
 		}
@@ -124,32 +124,23 @@ func appendCluster(cluster string, clusterWidth int, wrapLen int, lineLen *int, 
 }
 
 func appendWord(word string, lineIdx *int, lastSeenEscSeq string, wrapLen int, out *strings.Builder) {
-	esp, escSeq := EscSeqParser{skipParse: true}, ""
+	// start with what is in force before the word, so that a sequence in the
+	// word adds to it instead of replacing it
+	esp := EscSeqParser{}
+	esp.ParseString(lastSeenEscSeq)
 	for idx := 0; idx < len(word); {
 		// escape sequences are written out as they are, a rune at a time
 		if esp.InSequence() || word[idx] == byte(EscapeStartRune) {
 			char, size := utf8.DecodeRuneInString(word[idx:])
-			idx += size
-			if !esp.InSequence() {
-				escSeq = ""
-			}
-			esp.Consume(char)
-			if len(escSeq) < escSeqMaxLength {
-				escSeq += string(char)
-			}
-			out.WriteRune(char)
-
-			// A sequence that sets colors or attributes remains in force for
-			// the text after it, and has to be restarted on every new line.
-			// Any other sequence (moving the cursor, erasing the line, ...) is
-			// done once it has been written out.
-			if !esp.InSequence() && strings.HasPrefix(escSeq, EscapeStartCSI) && strings.HasSuffix(escSeq, EscapeStopCSI) {
-				lastSeenEscSeq = escSeq
-				if lastSeenEscSeq == EscapeReset {
-					lastSeenEscSeq = ""
+			if esp.ParseRune(char) {
+				idx += size
+				out.WriteRune(char)
+				if !esp.InSequence() {
+					lastSeenEscSeq = esp.Sequence()
 				}
+				continue
 			}
-			continue
+			// the rune is text: the escape sequence was over without it
 		}
 
 		// text is written out a grapheme cluster at a time, so that a cluster
@@ -202,11 +193,8 @@ func terminateOutput(lastSeenEscSeq string, out *strings.Builder) {
 func wrapHard(paragraph string, wrapLen int, out *strings.Builder) {
 	esp := EscSeqParser{}
 	lineLen, lastSeenEscSeq := 0, ""
-	words := strings.Fields(paragraph)
+	words := fieldsWithEscSeqs(paragraph)
 	for wordIdx, word := range words {
-		if openEscSeq := esp.ParseString(word); openEscSeq != "" {
-			lastSeenEscSeq = openEscSeq
-		}
 		if lineLen > 0 {
 			out.WriteRune(' ')
 			lineLen++
@@ -219,6 +207,8 @@ func wrapHard(paragraph string, wrapLen int, out *strings.Builder) {
 		} else { // word doesn't fit within the line; hard-wrap
 			appendWord(word, &lineLen, lastSeenEscSeq, wrapLen, out)
 		}
+		// what the word leaves in force is for the text after it
+		lastSeenEscSeq = esp.ParseString(word)
 
 		// end of line; but more words incoming
 		if lineLen >= wrapLen && wordIdx < len(words)-1 {
@@ -231,12 +221,8 @@ func wrapHard(paragraph string, wrapLen int, out *strings.Builder) {
 func wrapSoft(paragraph string, wrapLen int, out *strings.Builder) {
 	esp := EscSeqParser{}
 	lineLen, lastSeenEscSeq := 0, ""
-	words := strings.Fields(paragraph)
+	words := fieldsWithEscSeqs(paragraph)
 	for wordIdx, word := range words {
-		if openEscSeq := esp.ParseString(word); openEscSeq != "" {
-			lastSeenEscSeq = openEscSeq
-		}
-
 		spacing, spacingLen := wrapSoftSpacing(lineLen)
 		wordLen := StringWidthWithoutEscSequences(word)
 		if lineLen+spacingLen+wordLen <= wrapLen { // word fits within the line
@@ -246,6 +232,8 @@ func wrapSoft(paragraph string, wrapLen int, out *strings.Builder) {
 		} else { // word doesn't fit within the line
 			lineLen = wrapSoftLastWordInLine(wrapLen, lineLen, lastSeenEscSeq, wordLen, word, out)
 		}
+		// what the word leaves in force is for the text after it
+		lastSeenEscSeq = esp.ParseString(word)
 
 		// end of line; but more words incoming
 		if lineLen >= wrapLen && wordIdx < len(words)-1 {

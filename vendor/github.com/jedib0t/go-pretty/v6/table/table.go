@@ -32,6 +32,9 @@ type Table struct {
 	directionModifier string
 	// firstRowOfPage tells if the renderer is on the first row of a page?
 	firstRowOfPage bool
+	// rowAtPageTop tells if the row being rendered began at the top of a page;
+	// such a row shows its vertically merged cells in full, on all its lines.
+	rowAtPageTop bool
 	// pendingPageBreak waits for a retained line before starting another page.
 	pendingPageBreak bool
 	// htmlCSSClass stores the HTML CSS Class to use on the <table> node
@@ -63,6 +66,8 @@ type Table struct {
 	rowsColors []text.Colors
 	// rowsConfigs stores RowConfig for each row
 	rowsConfigMap map[int]RowConfig
+	// rowsConfigMapRaw stores the custom-configuration by rowsRaw index
+	rowsConfigMapRaw map[int]RowConfig
 	// rowsRaw stores the rows that make up the body
 	rowsRaw []Row
 	// rowsRawFiltered is the filtered version of rowsRaw
@@ -89,9 +94,12 @@ type Table struct {
 	rowSeparators map[string]rowStr
 	// rowSeparatorStrings contains the separator strings for each separator type
 	rowSeparatorStrings map[separatorType]string
-	// separators is used to keep track of all rowIndices after which a
-	// separator has to be rendered
+	// separators is used to keep track of all rowIndices (in the filtered
+	// rows) after which a separator has to be rendered
 	separators map[int]bool
+	// separatorsRaw is used to keep track of all rowIndices (in rowsRaw) after
+	// which a separator was appended
+	separatorsRaw map[int]bool
 	// sortBy stores a map of Column
 	sortBy []SortBy
 	// sortedRowIndices is the output of sorting
@@ -145,10 +153,10 @@ func (t *Table) AppendRow(row Row, config ...RowConfig) {
 	copy(rowCopy, row)
 	t.rowsRaw = append(t.rowsRaw, rowCopy)
 	if len(config) > 0 {
-		if t.rowsConfigMap == nil {
-			t.rowsConfigMap = make(map[int]RowConfig)
+		if t.rowsConfigMapRaw == nil {
+			t.rowsConfigMapRaw = make(map[int]RowConfig)
 		}
-		t.rowsConfigMap[len(t.rowsRawFiltered)-1] = config[0]
+		t.rowsConfigMapRaw[len(t.rowsRaw)-1] = config[0]
 	}
 }
 
@@ -168,20 +176,17 @@ func (t *Table) AppendRows(rows []Row, config ...RowConfig) {
 // separator.
 //
 // ******************************************************************************
-// Please note the following caveats:
-//  1. SetPageSize(): this may end up creating consecutive separator rows near
-//     the end of a page or at the beginning of a page
-//  2. SortBy(): since SortBy could inherently alter the ordering of rows, the
-//     separators may not appear after the row it was originally intended to
-//     follow
+// Please note the following caveat for SortBy(): since SortBy could inherently
+// alter the ordering of rows, the separators may not appear after the row it was
+// originally intended to follow
 //
 // ******************************************************************************
 func (t *Table) AppendSeparator() {
-	if t.separators == nil {
-		t.separators = make(map[int]bool)
+	if t.separatorsRaw == nil {
+		t.separatorsRaw = make(map[int]bool)
 	}
-	if len(t.rowsRawFiltered) > 0 {
-		t.separators[len(t.rowsRawFiltered)-1] = true
+	if len(t.rowsRaw) > 0 {
+		t.separatorsRaw[len(t.rowsRaw)-1] = true
 	}
 }
 
@@ -237,6 +242,7 @@ func (t *Table) Pager(opts ...PagerOption) Pager {
 	t.Style().Box.PageSeparator = tempPageSep
 	// render
 	t.pager.pages = strings.Split(t.Render(), tempPageSep)
+	t.pager.index = 0
 
 	return &t.pager
 }
@@ -244,25 +250,30 @@ func (t *Table) Pager(opts ...PagerOption) Pager {
 // ResetFooters resets and clears all the Footer rows appended earlier.
 func (t *Table) ResetFooters() {
 	t.rowsFooterRaw = nil
+	t.rowsFooterConfigMap = nil
 }
 
 // ResetHeaders resets and clears all the Header rows appended earlier.
 func (t *Table) ResetHeaders() {
 	t.rowsHeaderRaw = nil
+	t.rowsHeaderConfigMap = nil
 }
 
 // ResetRows resets and clears all the rows appended earlier.
 func (t *Table) ResetRows() {
 	t.rowsRawFiltered = nil
 	t.rowsRaw = nil
+	t.rowsConfigMap = nil
+	t.rowsConfigMapRaw = nil
 	t.separators = nil
+	t.separatorsRaw = nil
 }
 
 // SetAllowedRowLength sets the maximum allowed length or a row (or line of
 // output) when rendered as a table. Rows that are longer than this limit will
 // be "snipped" to the length. Length has to be a positive value to take effect.
 //
-// Deprecated: in favor if Style().Size.WidthMax
+// Deprecated: in favor of Style().Size.WidthMax
 func (t *Table) SetAllowedRowLength(length int) {
 	t.allowedRowLength = length
 }
@@ -385,7 +396,8 @@ func (t *Table) SuppressEmptyColumns() {
 	t.suppressEmptyColumns = true
 }
 
-// SuppressTrailingSpaces removes all trailing spaces from the output.
+// SuppressTrailingSpaces removes all trailing spaces from the output. It does
+// not change CSV output, where trailing spaces are part of the fields.
 func (t *Table) SuppressTrailingSpaces() {
 	t.suppressTrailingSpaces = true
 }
@@ -823,10 +835,15 @@ func (t *Table) estimatedRenderLength() int {
 
 func (t *Table) render(out *strings.Builder) string {
 	outStr := out.String()
-	if t.suppressTrailingSpaces {
+	// CSV has no padding to trim, and its quoted fields can span lines
+	if t.suppressTrailingSpaces && t.renderMode != renderModeCSV {
+		isTrailingSpace := unicode.IsSpace
+		if t.renderMode == renderModeTSV {
+			isTrailingSpace = tsvIsTrailingSpace
+		}
 		var trimmed []string
 		for _, line := range strings.Split(outStr, "\n") {
-			trimmed = append(trimmed, strings.TrimRightFunc(line, unicode.IsSpace))
+			trimmed = append(trimmed, strings.TrimRightFunc(line, isTrailingSpace))
 		}
 		outStr = strings.Join(trimmed, "\n")
 	}
@@ -895,7 +912,7 @@ func (t *Table) shouldMergeCellsHorizontallyBelow(row rowStr, colIdx int, hint r
 }
 
 func (t *Table) shouldMergeCellsVerticallyAbove(colIdx int, hint renderHint) bool {
-	if !t.firstRowOfPage && t.columnConfigMap[colIdx].AutoMerge && colIdx < t.numColumns {
+	if !t.firstRowOfPage && !t.rowAtPageTop && t.columnConfigMap[colIdx].AutoMerge && colIdx < t.numColumns {
 		if hint.isSeparatorRow {
 			rowPrev := t.getRow(hint.rowNumber-1, hint)
 			rowNext := t.getRow(hint.rowNumber, hint)
@@ -913,34 +930,13 @@ func (t *Table) shouldMergeCellsVerticallyAbove(colIdx int, hint renderHint) boo
 	return false
 }
 
-func (t *Table) shouldMergeCellsVerticallyBelow(colIdx int, hint renderHint) int {
-	numRowsToMerge := 0
-	if t.columnConfigMap[colIdx].AutoMerge && colIdx < t.numColumns {
-		numRowsToMerge = 1
-		rowCurr := t.getRow(hint.rowNumber-1, hint)
-		for rowIdx := hint.rowNumber; rowIdx < len(t.rows); rowIdx++ {
-			rowNext := t.getRow(rowIdx, hint)
-			if colIdx < len(rowCurr) && colIdx < len(rowNext) && rowNext[colIdx] == rowCurr[colIdx] {
-				numRowsToMerge++
-			} else {
-				break
-			}
-		}
-	}
-	return numRowsToMerge
-}
-
-func (t *Table) shouldSeparateRows(rowIdx int, numRows int) bool {
+func (t *Table) shouldSeparateRows(rowIdx int, numRows int, hint renderHint) bool {
 	// not asked to separate rows and no manually added separator
 	if !t.style.Options.SeparateRows && !t.separators[rowIdx] {
 		return false
 	}
 
-	pageSize := numRows
-	if t.pager.size > 0 {
-		pageSize = t.pager.size
-	}
-	if rowIdx%pageSize == pageSize-1 { // last row of page
+	if hint.isRegularRow() && t.pager.size > 0 && (t.firstRowOfPage || t.pendingPageBreak) { // last row of page
 		return false
 	}
 	if rowIdx == numRows-1 { // last row of table
@@ -963,8 +959,16 @@ func (t *Table) wrapCell(colIdx int, colStr string) string {
 func (t *Table) wrapRow(row rowStr, hint renderHint) (int, rowStr) {
 	colMaxLines := 0
 	rowWrapped := make(rowStr, len(row))
+	var mci mergedColumnIndices
+	if hint.isHeaderRow || hint.isFooterRow {
+		mci = t.getMergedColumnIndices(row, hint)
+	}
 	for colIdx, colStr := range row {
-		rowWrapped[colIdx] = t.wrapCell(colIdx, colStr)
+		if t.shouldWrapHeaderFooter(colIdx, hint, mci) {
+			rowWrapped[colIdx] = text.WrapSoft(colStr, t.maxColumnLengths[colIdx])
+		} else {
+			rowWrapped[colIdx] = t.wrapCell(colIdx, colStr)
+		}
 		// a cell that is being merged into the one above renders empty in this
 		// row, so its (possibly wrapped) height must not stretch the row and
 		// leave blank lines trailing the merged content; see issue #261
@@ -1147,4 +1151,26 @@ func (t *Table) mergedColumnIsConstant(rows []rowStr, start, end, colIdx int) bo
 		}
 	}
 	return true
+}
+
+// shouldWrapHeaderFooter reports whether the Header/Footer cell in the column
+// should wrap to the column width instead of setting it (see
+// ColumnConfig.WrapHeaderFooter). Cells merged horizontally with others span
+// more than one column, and are left alone.
+func (t *Table) shouldWrapHeaderFooter(colIdx int, hint renderHint, mci mergedColumnIndices) bool {
+	return (hint.isHeaderRow || hint.isFooterRow) && !hint.isAutoIndexRow &&
+		t.renderMode == renderModeDefault &&
+		t.columnConfigMap[colIdx].WrapHeaderFooter && !mci.contains(colIdx)
+}
+
+// longestWordLen returns the width of the longest word in the string, ignoring
+// any escape sequences.
+func longestWordLen(str string) int {
+	longest := 0
+	for _, word := range strings.Fields(str) {
+		if wordLen := text.StringWidthWithoutEscSequences(word); wordLen > longest {
+			longest = wordLen
+		}
+	}
+	return longest
 }

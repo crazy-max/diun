@@ -46,7 +46,12 @@ func (t *Table) analyzeAndStringifyColumn(colIdx int, col interface{}, hint rend
 		colStr = convertValueToString(col)
 	}
 	colStr = strings.ReplaceAll(colStr, "\t", "    ")
-	colStr = text.ProcessCRLF(colStr)
+	if t.renderMode == renderModeCSV || t.renderMode == renderModeTSV {
+		// A lone CR is data in CSV and TSV. Only normalize CRLF line endings.
+		colStr = strings.ReplaceAll(colStr, "\r\n", "\n")
+	} else {
+		colStr = text.ProcessCRLF(colStr)
+	}
 	// Avoid fmt.Sprintf when direction modifier is empty (most common case)
 	if t.directionModifier == "" {
 		return colStr
@@ -57,13 +62,17 @@ func (t *Table) analyzeAndStringifyColumn(colIdx int, col interface{}, hint rend
 func (t *Table) extractMaxColumnLengths(rows []rowStr, hint renderHint) {
 	for rowIdx, row := range rows {
 		hint.rowNumber = rowIdx + 1
-		t.extractMaxColumnLengthsFromRow(row, t.getMergedColumnIndices(row, hint))
+		t.extractMaxColumnLengthsFromRow(row, t.getMergedColumnIndices(row, hint), hint)
 	}
 }
 
-func (t *Table) extractMaxColumnLengthsFromRow(row rowStr, mci mergedColumnIndices) {
+func (t *Table) extractMaxColumnLengthsFromRow(row rowStr, mci mergedColumnIndices, hint renderHint) {
 	for colIdx := 0; colIdx < len(row); colIdx++ {
 		colStr := row[colIdx]
+		if t.renderMode == renderModeMarkdown {
+			// measure the content as it gets rendered, escaped and on one line
+			colStr = markdownEscape(colStr)
+		}
 		maxColWidth := t.getColumnWidthMax(colIdx)
 		if maxColWidth > 0 && strings.Contains(colStr, "\n") {
 			// the enforcer may join the lines of the text while wrapping it,
@@ -71,6 +80,9 @@ func (t *Table) extractMaxColumnLengthsFromRow(row rowStr, mci mergedColumnIndic
 			colStr = t.columnConfigMap[colIdx].getWidthMaxEnforcer()(colStr, maxColWidth)
 		}
 		longestLineLen := text.LongestLineLen(colStr)
+		if t.shouldWrapHeaderFooter(colIdx, hint, mci) {
+			longestLineLen = longestWordLen(colStr)
+		}
 		if maxColWidth > 0 && maxColWidth < longestLineLen {
 			longestLineLen = maxColWidth
 		}
@@ -300,7 +312,7 @@ func (t *Table) initForRenderPaddedColumns() {
 
 func (t *Table) initForRenderRows() {
 	// filter the rows as requested (before stringification and sorting)
-	t.initForRenderFilterRows()
+	keptIndices := t.initForRenderFilterRows()
 
 	// auto-index: calc the index column's max length
 	t.autoIndexVIndexMaxLength = len(fmt.Sprint(len(t.rowsRawFiltered)))
@@ -320,7 +332,7 @@ func (t *Table) initForRenderRows() {
 	t.initForRenderSortRows()
 
 	// find the row colors (if any)
-	t.initForRenderRowPainterColors()
+	t.initForRenderRowPainterColors(keptIndices)
 
 	// suppress columns without any content
 	t.initForRenderSuppressColumns()
@@ -329,27 +341,14 @@ func (t *Table) initForRenderRows() {
 	t.initForRenderHideColumns()
 }
 
-// initForRenderFilterRows filters the raw rows by removing non-matching rows from t.rowsRawFiltered.
-func (t *Table) initForRenderFilterRows() {
-	// Restore original rows before filtering (in case of multiple renders with different filters)
-	if len(t.rowsRaw) > 0 {
-		t.rowsRawFiltered = make([]Row, len(t.rowsRaw))
-		for i, row := range t.rowsRaw {
-			rowCopy := make(Row, len(row))
-			copy(rowCopy, row)
-			t.rowsRawFiltered[i] = rowCopy
-		}
-	}
+// initForRenderFilterRows filters t.rowsRawFiltered and returns the original
+// indices of the remaining rows, or nil if no filter was applied.
+func (t *Table) initForRenderFilterRows() []int {
+	t.initForRenderResetFilteredState()
 
 	if len(t.filterBy) == 0 {
 		// No filters, nothing to do
-		return
-	}
-
-	// Store original separators and track which rows are kept
-	originalSeparators := make(map[int]bool)
-	for k, v := range t.separators {
-		originalSeparators[k] = v
+		return nil
 	}
 
 	// Calculate numColumns from raw rows/headers for filter parsing
@@ -357,7 +356,7 @@ func (t *Table) initForRenderFilterRows() {
 	parsedFilterBy := t.parseFilterBy(t.filterBy)
 	if len(parsedFilterBy) == 0 {
 		// No valid filters, nothing to do
-		return
+		return nil
 	}
 
 	// Filter rows in place and track which original rows were kept
@@ -371,15 +370,56 @@ func (t *Table) initForRenderFilterRows() {
 	}
 	t.rowsRawFiltered = filteredRows
 
+	t.initForRenderRemapFilteredMetadata(keptIndices)
+	return keptIndices
+}
+
+func (t *Table) initForRenderResetFilteredState() {
+	// Restore original rows before filtering (in case of multiple renders with different filters)
+	if len(t.rowsRaw) > 0 {
+		t.rowsRawFiltered = make([]Row, len(t.rowsRaw))
+		for i, row := range t.rowsRaw {
+			rowCopy := make(Row, len(row))
+			copy(rowCopy, row)
+			t.rowsRawFiltered[i] = rowCopy
+		}
+	}
+	// Likewise, start from the separators and row configs as appended to the original rows
+	t.separators = make(map[int]bool, len(t.separatorsRaw))
+	for k, v := range t.separatorsRaw {
+		t.separators[k] = v
+	}
+	if len(t.rowsConfigMapRaw) > 0 {
+		t.rowsConfigMap = make(map[int]RowConfig, len(t.rowsConfigMapRaw))
+		for k, v := range t.rowsConfigMapRaw {
+			t.rowsConfigMap[k] = v
+		}
+	} else {
+		t.rowsConfigMap = nil
+	}
+}
+
+func (t *Table) initForRenderRemapFilteredMetadata(keptIndices []int) {
 	// Update separators map to reflect filtered rows
-	if len(originalSeparators) > 0 {
+	if len(t.separatorsRaw) > 0 {
 		newSeparators := make(map[int]bool)
 		for newIdx, origIdx := range keptIndices {
-			if originalSeparators[origIdx] {
+			if t.separatorsRaw[origIdx] {
 				newSeparators[newIdx] = true
 			}
 		}
 		t.separators = newSeparators
+	}
+
+	// Update row configs map to reflect filtered rows
+	if len(t.rowsConfigMapRaw) > 0 {
+		newRowsConfigMap := make(map[int]RowConfig)
+		for newIdx, origIdx := range keptIndices {
+			if cfg, ok := t.rowsConfigMapRaw[origIdx]; ok {
+				newRowsConfigMap[newIdx] = cfg
+			}
+		}
+		t.rowsConfigMap = newRowsConfigMap
 	}
 }
 
@@ -411,7 +451,7 @@ func (t *Table) initForRenderRowsStringify(rows []Row, hint renderHint) []rowStr
 	return rowsStr
 }
 
-func (t *Table) initForRenderRowPainterColors() {
+func (t *Table) initForRenderRowPainterColors(keptIndices []int) {
 	if !t.hasRowPainter() {
 		return
 	}
@@ -420,16 +460,11 @@ func (t *Table) initForRenderRowPainterColors() {
 	// rowsColors will be indexed by the final position in t.rows
 	t.rowsColors = make([]text.Colors, len(t.rows))
 
-	// For each final position, find the row index in t.rowsRawFiltered (which is already filtered)
+	// Map each rendered position back to its index in t.rowsRawFiltered.
 	for finalPos := range t.rows {
-		var rowIdx int
-
+		rowIdx := finalPos
 		if len(t.sortedRowIndices) > 0 {
-			// Rows were sorted: finalPos -> sortedRowIndices[finalPos] -> rowIdx in t.rowsRawFiltered
 			rowIdx = t.sortedRowIndices[finalPos]
-		} else {
-			// No sorting: finalPos -> rowIdx in t.rowsRawFiltered
-			rowIdx = finalPos
 		}
 
 		if rowIdx >= 0 && rowIdx < len(t.rowsRawFiltered) {
@@ -437,8 +472,12 @@ func (t *Table) initForRenderRowPainterColors() {
 			if t.rowPainter != nil {
 				t.rowsColors[finalPos] = t.rowPainter(row)
 			} else if t.rowPainterWithAttributes != nil {
+				origIdx := rowIdx
+				if keptIndices != nil {
+					origIdx = keptIndices[rowIdx]
+				}
 				t.rowsColors[finalPos] = t.rowPainterWithAttributes(row, RowAttributes{
-					Number:       rowIdx + 1,
+					Number:       origIdx + 1,
 					NumberSorted: finalPos + 1,
 				})
 			}
@@ -521,21 +560,32 @@ func (t *Table) initForRenderSortRows() {
 		sortedRows[idx] = t.rows[t.sortedRowIndices[idx]]
 	}
 	t.rows = sortedRows
+
+	// re-index row configs to follow the sorted rows
+	if len(t.rowsConfigMap) > 0 {
+		sortedRowsConfigMap := make(map[int]RowConfig, len(t.rowsConfigMap))
+		for newIdx, oldIdx := range t.sortedRowIndices {
+			if cfg, ok := t.rowsConfigMap[oldIdx]; ok {
+				sortedRowsConfigMap[newIdx] = cfg
+			}
+		}
+		t.rowsConfigMap = sortedRowsConfigMap
+	}
 }
 
 func (t *Table) initForRenderSuppressColumns() {
 	shouldSuppressColumn := func(colIdx int) bool {
 		for _, row := range t.rows {
-			if colIdx < len(row) && row[colIdx] != "" {
+			if colIdx < len(row) {
 				// Columns may contain non-printable characters. For example
 				// the text.Direction modifiers. These should not be considered
-				// when deciding to suppress a column.
+				// when deciding to suppress a column; nor should they stop the
+				// search for content in the rows that follow.
 				for _, r := range row[colIdx] {
 					if unicode.IsPrint(r) {
 						return false
 					}
 				}
-				return true
 			}
 		}
 		return true
@@ -560,6 +610,7 @@ func (t *Table) reset() {
 	t.columnIsNonNumeric = nil
 	t.firstRowOfPage = true
 	t.pendingPageBreak = false
+	t.rowAtPageTop = false
 	t.maxColumnLengths = nil
 	t.maxRowLength = 0
 	t.numColumns = 0
@@ -567,6 +618,7 @@ func (t *Table) reset() {
 	t.rowSeparators = nil
 	t.rows = nil
 	t.rowsColors = nil
+	t.rowsConfigMap = nil
 	t.rowsFooter = nil
 	t.rowsHeader = nil
 	t.sortedRowIndices = nil
