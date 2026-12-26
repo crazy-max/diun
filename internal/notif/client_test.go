@@ -20,14 +20,16 @@ func TestNewWithoutConfigReturnsEmptyClient(t *testing.T) {
 
 func TestNewBuildsConfiguredNotifiers(t *testing.T) {
 	client, err := New(&model.Notif{
-		Ntfy:    &model.NotifNtfy{},
-		Webhook: &model.NotifWebhook{},
+		Ntfy:     &model.NotifNtfy{},
+		Webhook:  &model.NotifWebhook{},
+		WxPusher: &model.NotifWxPusher{},
 	}, model.Meta{})
 	require.NoError(t, err)
 
-	require.Len(t, client.List(), 2)
+	require.Len(t, client.List(), 3)
 	assert.Equal(t, "ntfy", client.List()[0].Name())
 	assert.Equal(t, "webhook", client.List()[1].Name())
+	assert.Equal(t, "wxpusher", client.List()[2].Name())
 }
 
 func TestSendDispatchesAllNotifiers(t *testing.T) {

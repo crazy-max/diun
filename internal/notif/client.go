@@ -22,6 +22,7 @@ import (
 	"github.com/crazy-max/diun/v4/internal/notif/teams"
 	"github.com/crazy-max/diun/v4/internal/notif/telegram"
 	"github.com/crazy-max/diun/v4/internal/notif/webhook"
+	"github.com/crazy-max/diun/v4/internal/notif/wxpusher"
 	"github.com/rs/zerolog/log"
 )
 
@@ -96,6 +97,9 @@ func New(config *model.Notif, meta model.Meta) (*Client, error) {
 	}
 	if config.Webhook != nil {
 		c.notifiers = append(c.notifiers, webhook.New(config.Webhook, meta))
+	}
+	if config.WxPusher != nil {
+		c.notifiers = append(c.notifiers, wxpusher.New(config.WxPusher, meta))
 	}
 
 	log.Debug().Msgf("%d notifier(s) created", len(c.notifiers))

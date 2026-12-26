@@ -54,6 +54,7 @@ type Notif struct {
 	Teams         *NotifTeams         `yaml:"teams,omitempty" json:"teams,omitempty"`
 	Telegram      *NotifTelegram      `yaml:"telegram,omitempty" json:"telegram,omitempty"`
 	Webhook       *NotifWebhook       `yaml:"webhook,omitempty" json:"webhook,omitempty"`
+	WxPusher      *NotifWxPusher      `yaml:"wxpusher,omitempty" json:"wxpusher,omitempty"`
 }
 
 // GetDefaults gets the default values
